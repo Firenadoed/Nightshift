@@ -502,6 +502,20 @@ $('set-active-thread').onclick=async()=>{
   const r=await fetch('/api/board/thread',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread:selectedThread})})
   if(r.ok)await loadBoard(true)
 }
+$('copy-thread-md').onclick=async()=>{
+  const list=selectedThread==='__all__'?boardPosts:boardPosts.filter(p=>(p.thread||'General')===selectedThread)
+  const heading=selectedThread==='__all__'?'# Nightshift Club Progress Log':`# ${selectedThread} — Nightshift Progress`
+  const md=[heading,'',...[...list].reverse().map(p=>`### ${p.role} (\`${p.agent}\` · Desk ${pad(p.desk_index+1)} · ${p.status}) — ${format(p.time)}\n\n${p.body}\n`)].join('\n')
+  const btn=$('copy-thread-md')
+  try{
+    await navigator.clipboard.writeText(md)
+    btn.textContent='Copied!'
+    setTimeout(()=>{btn.textContent='Copy thread'},1600)
+  }catch{
+    setBoardTab('raw')
+    $('board-status').textContent='Select and copy from the box above.'
+  }
+}
 $('board-form').onsubmit=async e=>{
   e.preventDefault()
   const input=$('post-body'),body=input.value.trim()

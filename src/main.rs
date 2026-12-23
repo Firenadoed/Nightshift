@@ -156,7 +156,8 @@ impl BoardPost {
 }
 
 fn clean_thread(raw: &str) -> String {
-    let s: String = raw
+    let trimmed = raw.trim().trim_start_matches('#');
+    let s: String = trimmed
         .replace([';', '\r', '\n'], " ")
         .replace("-->", "")
         .split_whitespace()
@@ -218,11 +219,21 @@ impl AppState {
         }
     }
 
-    fn set_active_thread(&mut self, raw: &str) -> String {
-        let name = clean_thread(raw);
-        if !self.threads.contains(&name) {
-            self.threads.push(name.clone());
+    fn resolve_thread(&mut self, raw: &str) -> String {
+        let cleaned = clean_thread(raw);
+        if let Some(existing) = self
+            .threads
+            .iter()
+            .find(|t| t.eq_ignore_ascii_case(&cleaned))
+        {
+            return existing.clone();
         }
+        self.threads.push(cleaned.clone());
+        cleaned
+    }
+
+    fn set_active_thread(&mut self, raw: &str) -> String {
+        let name = self.resolve_thread(raw);
         self.active_thread = name.clone();
         name
     }
@@ -284,7 +295,7 @@ impl AppState {
             .map(|s| s.chars().take(60).collect())
             .unwrap_or_else(|| self.role_name_for(agent));
         let thread = match thread_override.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(t) => self.set_active_thread(t),
+            Some(t) => self.resolve_thread(t),
             None => self.active_thread.clone(),
         };
         let post = BoardPost {
@@ -304,14 +315,18 @@ impl AppState {
         post
     }
 
-    fn maybe_log_milestone(&mut self, id: &str, status: &str, text: &str) {
+    fn maybe_log_milestone(&mut self, id: &str, status: &str, text: &str, thread: Option<&str>) {
         let t = text.trim();
         if t.is_empty() {
             return;
         }
         let noisy = matches!(
             t,
-            "Reading project context"
+            "Editing a file"
+                | "Browsing the web"
+                | "Searching online"
+                | "Using the terminal"
+                | "Reading project context"
                 | "Searching the project"
                 | "Calling a tool"
                 | "Using a tool"
@@ -322,7 +337,9 @@ impl AppState {
                 | "Turn finished"
                 | "Received a new request"
                 | "Started subagent task"
-        );
+                | "Messaging a club member"
+                | "Reporting back to lead"
+        ) || t.starts_with("Command exited with code ");
         if noisy {
             return;
         }
@@ -333,7 +350,7 @@ impl AppState {
         {
             return;
         }
-        self.add_board_post(id, None, status, None, t);
+        self.add_board_post(id, None, status, thread, t);
     }
 
     fn lead_id(&self) -> String {
@@ -357,6 +374,10 @@ impl AppState {
     }
 
     fn update(&mut self, id: &str, status: &str, text: &str) {
+        self.update_in_thread(id, status, text, None);
+    }
+
+    fn update_in_thread(&mut self, id: &str, status: &str, text: &str, thread: Option<&str>) {
         let Some(agent) = self.office.get_mut(id) else {
             return;
         };
@@ -372,7 +393,7 @@ impl AppState {
             );
             history.truncate(40);
         }
-        self.maybe_log_milestone(id, status, text);
+        self.maybe_log_milestone(id, status, text, thread);
     }
 
     fn set_label(&mut self, id: &str, label: Option<&str>) {
@@ -929,6 +950,7 @@ fn is_nightshift_trigger(record: &Value) -> bool {
 struct Tracker {
     opted_in: HashSet<String>,
     desks: HashMap<String, (String, Option<String>)>,
+    session_threads: HashMap<String, String>,
     pending: HashMap<String, VecDeque<(String, String)>>,
     goals: HashMap<String, String>,
     generation: u64,
@@ -943,10 +965,15 @@ fn extract_nightshift_thread(record: &Value) -> Option<String> {
     let idx = lower.find("/nightshift")?;
     let after = content[idx + "/nightshift".len()..].lines().next()?.trim();
     if after.is_empty() {
-        None
-    } else {
-        Some(clean_thread(after))
+        return None;
     }
+    if let Some(rest) = after.strip_prefix('#') {
+        let tag = rest.split_whitespace().next().unwrap_or("");
+        if !tag.is_empty() {
+            return Some(clean_thread(tag));
+        }
+    }
+    Some(clean_thread(after))
 }
 
 fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value) {
@@ -955,16 +982,22 @@ fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value)
         if is_nightshift_trigger(record) {
             tracker.opted_in.insert(session.to_string());
             let mut s = state.lock().unwrap();
-            if let Some(topic) = extract_nightshift_thread(record) {
-                s.set_active_thread(&topic);
-            }
+            let thread = if let Some(topic) = extract_nightshift_thread(record) {
+                s.set_active_thread(&topic)
+            } else {
+                s.active_thread.clone()
+            };
+            tracker
+                .session_threads
+                .insert(session.to_string(), thread.clone());
             let lead = s.lead_id();
             s.opted_in = tracker.opted_in.len();
-            s.update(&lead, "working", "Connected via /nightshift");
+            s.update_in_thread(&lead, "working", "Connected via /nightshift", Some(&thread));
         }
         return;
     }
 
+    let pinned_thread = tracker.session_threads.get(session).cloned();
     let (desk, label, is_lead) = if let Some((d, l)) = tracker.desks.get(session) {
         (d.clone(), l.clone(), false)
     } else {
@@ -983,7 +1016,7 @@ fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value)
         if let Some(ref l) = label {
             s.set_label(&desk, Some(l));
         }
-        s.update(&desk, status, text);
+        s.update_in_thread(&desk, status, text, pinned_thread.as_deref());
         if !title.is_empty()
             && let Some(event) = s.office.get_mut(&desk).and_then(|a| a["events"].get_mut(0))
         {
@@ -1093,12 +1126,20 @@ fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value)
                     .and_then(|q| q.pop_front())
                     .unwrap_or_else(|| ("Subagent".to_string(), String::new()));
                 let child_desk = pick_desk(state, &role, &tname);
+                if let Some(ref pt) = pinned_thread {
+                    tracker.session_threads.insert(child_id.clone(), pt.clone());
+                }
                 tracker
                     .desks
                     .insert(child_id, (child_desk.clone(), Some(role.clone())));
                 let mut s = state.lock().unwrap();
                 s.set_label(&child_desk, Some(&role));
-                s.update(&child_desk, "working", &format!("Assigned: {role}"));
+                s.update_in_thread(
+                    &child_desk,
+                    "working",
+                    &format!("Assigned: {role}"),
+                    pinned_thread.as_deref(),
+                );
             }
             if let Some(code) = record["exit_code"].as_i64() {
                 emit("working", &format!("Command exited with code {code}"));
@@ -1179,6 +1220,7 @@ fn watch(state: State) {
             tracker.generation = cur_gen;
             tracker.opted_in.clear();
             tracker.desks.clear();
+            tracker.session_threads.clear();
             tracker.pending.clear();
             tracker.goals.clear();
         }

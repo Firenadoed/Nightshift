@@ -32,9 +32,9 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         t.locator('#obj-recess').click()
         assert t.locator('.walker').count()==0
         t.locator('#obj-recess').click()
-        # Opt in via /nightshift
+        # Opt in via /nightshift #Thesis (reuses case-insensitively and skips noisy low-level tool ticks)
         with log.open('a') as f:
-            f.write('{"type":"USER_INPUT","content":"/nightshift check related literature"}\n')
+            f.write('{"type":"USER_INPUT","content":"/nightshift #Thesis check related literature"}\n')
             f.write('{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"write_file","args":"private_file"}]}\n')
         t.locator('#world .seat').nth(0).click()
         t.wait_for_function("document.getElementById('task').innerText==='Editing a file'")
@@ -56,15 +56,16 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         t.locator('#obj-connect').click()
         assert t.locator('#settings').evaluate('el=>el.open')
         t.locator('#close').click()
-        # Post a progress comment to a named project thread and verify avatar/role + threads + progress.md
-        rb=t.request.post('http://127.0.0.1:5176/api/board',data=dict(agent='rrl',thread='RAG Paper',status='done',body='Found 5 key RRL papers on RAG faithfulness.'))
+        # Post a progress comment to #thesis (case-insensitive reuse of Thesis) and verify clean logs
+        rb=t.request.post('http://127.0.0.1:5176/api/board',data=dict(agent='rrl',thread='#thesis',status='done',body='Found 5 key RRL papers on RAG faithfulness.'))
         assert rb.status==200
         t.locator('#obj-board').click()
         t.wait_for_function("document.querySelectorAll('#board-feed .post').length>=1")
-        assert '# RAG Paper' in t.locator('#thread-title').inner_text()
+        assert '# Thesis' in t.locator('#thread-title').inner_text()
         assert 'RRL Searcher' in t.locator('#board-feed .post').first.inner_text()
         assert 'Found 5 key RRL papers' in t.locator('#board-feed .post').first.inner_text()
-        assert 'RAG Paper' in prog.read_text(encoding='utf-8')
+        prog_text=prog.read_text(encoding='utf-8')
+        assert 'Thesis' in prog_text and 'Editing a file' not in prog_text
         t.locator('#board-close').click()
         # Switch to Coding mode and back to Research mode
         t.locator('#mode-coding').click()
