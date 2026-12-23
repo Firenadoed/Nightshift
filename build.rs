@@ -1,5 +1,12 @@
-use std::{fs,path::PathBuf,env};
-fn main(){
+use std::{env, fs, path::PathBuf};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    println!("cargo:rerun-if-changed=packaging/icon.png");
+    if env::var("CARGO_CFG_TARGET_OS")? == "windows" {
+        let icon = embedinator::Icon::from_png_bytes(fs::read("packaging/icon.png")?);
+        embedinator::ResourceBuilder::from_env().add_icon(1, icon).finish();
+    }
     println!("cargo:rerun-if-changed=public");
     let mut code = String::from("fn asset(path: &str) -> Option<&'static [u8]> {match path {\n");
     for file in fs::read_dir("public").unwrap(){
@@ -8,5 +15,6 @@ fn main(){
         code.push_str(&format!("\"/{name}\" => Some(include_bytes!({:?})),\n",p.canonicalize().unwrap()));
     }
     code.push_str("_=>None}}");
-    fs::write(PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("assets.rs"),code).unwrap();
+    fs::write(out.join("assets.rs"),code)?;
+    Ok(())
 }

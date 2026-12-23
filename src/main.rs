@@ -185,6 +185,7 @@ struct AppState {
     active_thread: String,
     next_post_id: u64,
     opencode_active: bool,
+    api_last_seen: u64,
     folders: usize,
     opted_in: usize,
     generation: u64,
@@ -217,6 +218,7 @@ impl AppState {
             active_thread,
             next_post_id,
             opencode_active: false,
+            api_last_seen: 0,
             folders: 0,
             opted_in: 0,
             generation: 0,
@@ -373,6 +375,7 @@ impl AppState {
                 | "Started subagent task"
                 | "Messaging a club member"
                 | "Reporting back to lead"
+                | "Session disconnected"
         ) || t.starts_with("Command exited with code ");
         if noisy {
             return None;
@@ -457,6 +460,7 @@ impl AppState {
     fn snapshot(&self) -> Value {
         let ag_skill = antigravity_skill_path();
         let oc_cmd = opencode_command_path();
+        let api_active = self.api_last_seen > 0 && now().saturating_sub(self.api_last_seen) < 300_000;
         json!({
             "club_mode": self.club_mode,
             "office": self.office,
@@ -469,6 +473,7 @@ impl AppState {
                 "opted_in": self.opted_in,
                 "plugin": plugin_path().is_file(),
                 "opencode_active": self.opencode_active,
+                "api_active": api_active,
                 "skills": {
                     "antigravity": ag_skill.is_file(),
                     "opencode": oc_cmd.is_file(),
@@ -1579,6 +1584,7 @@ fn respond(mut r: Request, state: &State, port: u16) {
     if path == "/api/session/disconnect" && r.method() == &Method::Post {
         let mut s = state.lock().unwrap();
         s.opencode_active = false;
+        s.api_last_seen = 0;
         s.generation = s.generation.wrapping_add(1);
         let ids: Vec<String> = s.roster.iter().map(|d| d.id.clone()).collect();
         for id in ids {
@@ -1902,6 +1908,7 @@ fn respond(mut r: Request, state: &State, port: u16) {
             .as_str()
             .or_else(|| data["workflow"].as_str())
             .unwrap_or(status);
+        s.api_last_seen = now();
         let logged = s.update(&id, status, msg);
         if let Some(goal) = data.get("goal").and_then(clean_arg) {
             s.office.get_mut(&id).unwrap()["events"][0]["goal"] = json!(goal);

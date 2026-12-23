@@ -21,16 +21,40 @@
   <div id="details"></div>
 </dialog>
 
-<dialog id="settings"><div class="bar"><h2>Connections</h2><button id="close" aria-label="Close">×</button></div><article>
-<label><input type="checkbox" id="work-talk"> Say what I’m working on</label>
-<p>Characters describe new activity using available task titles and tool labels. Dialogue stays on this PC.</p>
-<label><input type="checkbox" id="local-voice"> Use SmolLM2 for character phrasing</label>
-<p id="voice-state"></p><button id="voice-test" class="btn-ghost">Try sample dialogue</button>
-<p id="voice-result" aria-live="polite"></p>
-<h3>/nightshift Skill &amp; Command</h3><p id="skills-status"></p><p><button id="sync-skills" class="btn-primary">Sync /nightshift</button> <button id="disconnect-sessions" class="btn-ghost">Disconnect active sessions</button></p><p id="sync-action"></p><p>Harnesses never auto-connect. Run <b>/nightshift</b> in Antigravity or OpenCode to opt a session into the club.</p>
-<h3>Antigravity</h3><p id="ag"></p><p>Sessions that invoke <b>/nightshift</b> take Desk 01 (Club Lead), and spawned subagents automatically take matching desks from your <code>club.md</code> roster.</p>
-<h3>OpenCode</h3><p id="oc"></p><p><button id="oc-connect" class="btn-ghost">Connect OpenCode</button> <button id="oc-disconnect" class="btn-ghost">Disconnect</button></p><p id="oc-action"></p><p>After installing the plugin, run <b>/reload</b> in OpenCode. Events only stream after you run <b>/nightshift</b> in a session.</p>
-<h3>Other harnesses</h3><p>POST JSON to <code>/api/status</code> with any desk ID from your <code>club.md</code> roster (<code>{"agent":"rrl","status":"working","message":"Searching papers"}</code>).</p>
+<dialog id="settings"><div class="bar"><h2>Connections</h2><button id="close" aria-label="Close">×</button></div><article class="conn-wrap">
+  <div class="conn-hero">
+    <div class="conn-hero-head"><div><h3>Connected Coding Tools</h3><p class="conn-sub">Nothing auto-connects. Type <b>/nightshift</b> in any tool below to join the club.</p></div><button id="disconnect-sessions" class="btn-ghost" type="button">Disconnect all</button></div>
+    <div class="harness-row">
+      <div class="harness-pill" id="h-ag"><i></i><div><b>Antigravity</b><small id="ag">Standby</small></div></div>
+      <div class="harness-pill" id="h-oc"><i></i><div><b>OpenCode</b><small id="oc">Not installed</small></div></div>
+      <div class="harness-pill" id="h-api"><i></i><div><b>Custom API</b><small id="h-api-state">Idle</small></div></div>
+    </div>
+  </div>
+  <div class="conn-grid">
+    <div class="conn-card">
+      <div class="conn-card-head"><h3>/nightshift Command</h3><span class="meta" id="skills-status"></span></div>
+      <p>Syncs the <b>/nightshift</b> command and your current club roster to Antigravity and OpenCode.</p>
+      <div class="conn-btns"><button id="sync-skills" class="btn-primary" type="button">Sync /nightshift</button></div>
+      <p id="sync-action" class="conn-msg"></p>
+    </div>
+    <div class="conn-card">
+      <div class="conn-card-head"><h3>OpenCode Plugin</h3><span class="meta" id="oc-badge"></span></div>
+      <p>Install once, run <b>/reload</b> in OpenCode, then type <b>/nightshift</b> when you want a chat to connect.</p>
+      <div class="conn-btns"><button id="oc-connect" class="btn-primary" type="button">Connect OpenCode</button><button id="oc-disconnect" class="btn-ghost" type="button">Disconnect</button></div>
+      <p id="oc-action" class="conn-msg"></p>
+    </div>
+    <div class="conn-card conn-wide">
+      <div class="conn-card-head"><h3>Offline Character Voices</h3><span class="meta" id="voice-state"></span></div>
+      <label class="voice-toggle"><input type="checkbox" id="work-talk"> <span>Say what I’m working on (live speech bubbles above desks)</span></label>
+      <label class="voice-toggle"><input type="checkbox" id="local-voice"> <span>Use local SmolLM2 AI for character speech &amp; board phrasing (0 cloud tokens)</span></label>
+      <div class="conn-btns"><button id="voice-test" class="btn-ghost" type="button">Try sample dialogue</button></div>
+      <p id="voice-result" class="voice-preview" aria-live="polite"></p>
+    </div>
+    <div class="conn-card conn-wide conn-muted">
+      <div class="conn-card-head"><h3>Other Coding Tools</h3><span class="meta">Local HTTP · 127.0.0.1</span></div>
+      <p>Any local script or agent can POST JSON to <code>/api/status</code> (desk updates) or <code>/api/board</code> (threaded progress comments) using desk IDs from your Club Roster.</p>
+    </div>
+  </div>
 </article></dialog>
 
 <dialog id="club-dialog"><div class="bar"><h2>Club Roster</h2><div class="bar-right"><div class="switch" id="club-tabs"><button id="tab-visual" class="on" type="button">Visual</button><button id="tab-raw" type="button">Raw club.md</button></div><button id="club-close" aria-label="Close">×</button></div></div><article class="club-editor">

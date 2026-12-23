@@ -45,6 +45,7 @@ const name=i=>sample?shortName(i):(agent(i).label||desk(i).name)
 const tagName=i=>trim(name(i),18)
 const pad=n=>String(n).padStart(2,'0')
 const avatar=i=>`<img class="portrait" src="avatar${i%6}.png" alt="">`
+for(let k=0;k<6;k++){const img=new Image();img.src=`avatar${k}.png`}
 const format=t=>new Date(t).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',second:'2-digit'})
 
 // Only use displayed task titles and known action labels, never tool arguments.
@@ -218,19 +219,27 @@ function draw(){
     item.lastChild.textContent=e.text;$('details').append(item)
   }
 
-  const connState=sample?'#bba5ff':online?'#63e7bc':'#ffb363'
-  $('signal').textContent=sample?'Demo · Connections':online?'Connections':'Offline · Connections'
+  const opted=data.connections?.opted_in||0
+  const ocActive=!!data.connections?.opencode_active
+  const apiActive=!!data.connections?.api_active
+  const plugin=!!data.connections?.plugin
+  const activeNames=[opted?'Antigravity':'',ocActive?'OpenCode':'',apiActive?'API':''].filter(Boolean)
+  const connState=sample?'#bba5ff':!online?'#ffb363':activeNames.length?'#63e7bc':'#a894ff'
+  $('signal').textContent=sample?'Demo · Connections':!online?'Offline · Connections':activeNames.length?activeNames.join(' + '):'Connections'
   $('obj-connect').style.setProperty('--state',connState)
 
   const sk=data.connections?.skills||{}
   voice.disabled=!data.connections?.local_voice
-  $('voice-state').textContent=voice.disabled?'Template mode · local model not installed':'Local CPU · SmolLM2 135M · templates available as fallback'
-  $('skills-status').textContent=`Antigravity skill: ${sk.antigravity?'synced':'not synced'} · OpenCode command: ${sk.opencode?'synced':'not synced'}`
-  const opted=data.connections?.opted_in||0
-  $('ag').textContent=opted?`${opted} session${opted===1?'':'s'} connected via /nightshift`:(data.connections?.folders?`Standby (${data.connections.folders} local transcripts; waiting for /nightshift)`:'Waiting for /nightshift in Antigravity')
-  $('oc').textContent=data.connections?.plugin?(data.connections?.opencode_active?'Plugin installed · session connected via /nightshift':'Plugin installed · waiting for /nightshift'):'Connector not installed'
-  const plugin=!!data.connections?.plugin
-  $('oc-connect').textContent=plugin?'Reinstall connector':'Connect OpenCode'
+  $('voice-state').textContent=voice.disabled?'Template fallback · model not installed':'Local CPU · SmolLM2 135M'
+  $('skills-status').textContent=(sk.antigravity&&sk.opencode)?'Synced':'Needs sync'
+  $('h-ag').className='harness-pill '+(opted?'active':data.connections?.folders?'ready':'')
+  $('ag').textContent=opted?`Connected (${opted} ${opted===1?'session':'sessions'})`:(data.connections?.folders?'Standby · run /nightshift':'Waiting for /nightshift')
+  $('h-oc').className='harness-pill '+(ocActive?'active':plugin?'ready':'')
+  $('oc').textContent=ocActive?'Connected via /nightshift':plugin?'Plugin ready · run /nightshift':'Not installed'
+  $('oc-badge').textContent=plugin?'Installed':'Not installed'
+  $('h-api').className='harness-pill '+(apiActive?'active':'')
+  $('h-api-state').textContent=apiActive?'Receiving updates':'Idle'
+  $('oc-connect').textContent=plugin?'Reinstall plugin':'Connect OpenCode'
   $('oc-disconnect').hidden=!plugin
 }
 

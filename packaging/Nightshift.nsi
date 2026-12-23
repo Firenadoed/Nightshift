@@ -19,6 +19,8 @@ SetCompressor /SOLID lzma
 BrandingText "${APPNAME} - a local agent activity viewer"
 
 !define MUI_ABORTWARNING
+!define MUI_ICON "icon.ico"
+!define MUI_UNICON "icon.ico"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Nightshift.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Launch Nightshift"
 !define MUI_FINISHPAGE_TITLE "Nightshift installed"

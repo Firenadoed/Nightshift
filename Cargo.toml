@@ -7,5 +7,8 @@ edition = "2024"
 tiny_http = "0.12"
 serde_json = "1"
 
+[build-dependencies]
+embedinator = "0.1"
+
 [profile.release]
 strip = true
