@@ -1,0 +1,72 @@
+"""Pack the RGBA atlas into one native LibreSprite animation. No sequence import."""
+from PIL import Image
+from pathlib import Path
+from struct import pack,unpack_from
+from zlib import compress,decompress
+import sys
+base=Path(__file__).resolve().parent
+folder=base/'Sprites'
+recess='--recess' in sys.argv
+if recess:sys.argv.remove('--recess')
+atlas=Image.open(base/('public/recess.png' if recess else 'public/actors.png')).convert('RGBA')
+W,H,N=(56,72,6) if recess else (48,56,12)
+width,height=6*W,H*(N//6)
+assert atlas.size==(width,height*8)
+def chunk(t,data):
+    return pack('<IH',6+len(data),t)+data
+def layer(n):
+    name=(('Member ' if n<6 else 'Laptop ')+str(n%6+1)).encode()
+    return chunk(0x2004,pack('<6HB3xH',3,0,0,0,0,0,255,len(name))+name)
+def tile(f,n):
+    x=n%6*W;y=f*height+n//6*H
+    return atlas.crop((x,y,x+W,y+H))
+def frame(f):
+    pieces=[] if f else [layer(n) for n in range(N)]
+    for n in range(N):
+        pixels=compress(tile(f,n).tobytes())
+        pieces.append(chunk(0x2005,pack('<HhhBH7xHH',n,n%6*W,n//6*H,255,2,W,H)+pixels))
+    data=b''.join(pieces)
+    return pack('<IHHH2xI',len(data)+16,0xf1fa,len(pieces),140,len(pieces))+data
+def check(p):
+    data=p.read_bytes()
+    assert unpack_from('<I5H',data)==(len(data),0xa5e0,8,width,height,32)
+    pos=128;layers=0;prev={}
+    for f in range(8):
+        size,magic,count,ms=unpack_from('<IHHH',data,pos)
+        assert magic==0xf1fa and ms==140
+        end=pos+size;pos+=16
+        seen=set()
+        for _ in range(count):
+            sz,t=unpack_from('<IH',data,pos)
+            z=data[pos+6:pos+sz];pos+=sz
+            if t==0x2004:layers+=1
+            if t!=0x2005:continue
+            n,x,y,opacity,kind=unpack_from('<HhhBH',z)
+            assert opacity==255
+            if kind==1:
+                img=prev[unpack_from('<H',z,16)[0],n]
+            else:
+                assert kind in (0,2)
+                img=Image.frombytes('RGBA',unpack_from('<HH',z,16),decompress(z[20:]) if kind==2 else z[20:])
+            prev[f,n]=img
+            actual=Image.new('RGBA',(W,H))
+            actual.paste(img,(x-n%6*W,y-n//6*H))
+            assert actual.tobytes()==tile(f,n).tobytes(),(f,n)
+            seen.add(n)
+        assert pos==end and len(seen)==N
+    assert layers==N and pos==len(data)
+    print(f'Verified 8 frames, {N} layers, {8*N} pixel-exact cels:',p)
+if __name__=='__main__':
+    if len(sys.argv)>1:
+        check(Path(sys.argv[1]))
+    else:
+        body=b''.join(frame(f) for f in range(8))
+        head=pack('<I5HIH8xB3xHBB',128+len(body),0xa5e0,8,width,height,32,1,140,0,256,1,1)
+        stem='Recess' if recess else 'Clubroom'
+        p=folder/(stem+'.aseprite')
+        if p.exists():
+            import uuid
+            p=folder/f'{stem}-{uuid.uuid4().hex[:10]}-edit.aseprite'
+        with p.open('xb') as w:w.write(head.ljust(128,b'\0')+body)
+        check(p)
+        (folder/('latest-recess.txt' if recess else 'latest.txt')).write_text(p.as_posix(),encoding='utf8')
