@@ -1,5 +1,6 @@
 .tools/
 /voice/
+/prod.md
 target/
 dist/
 *.exe
