@@ -4,4 +4,13 @@
 target/
 dist/
 *.exe
+*.part
 __pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+Sprites/*-edit*.aseprite
+Sprites/*-MCP.aseprite
+Sprites/*-Verified.aseprite
+Sprites/import.js
+Sprites/latest*.txt
