@@ -4,7 +4,7 @@ from pathlib import Path
 from struct import pack,unpack_from
 from zlib import compress,decompress
 import sys
-base=Path(__file__).resolve().parent
+base=Path(__file__).resolve().parent.parent
 folder=base/'Sprites'
 recess='--recess' in sys.argv
 if recess:sys.argv.remove('--recess')

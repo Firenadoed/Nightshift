@@ -1,6 +1,9 @@
 .tools/
 /voice/
 /prod.md
+/dev.cmd
+/prepare.ps1
+/guard.ps1
 target/
 dist/
 *.exe

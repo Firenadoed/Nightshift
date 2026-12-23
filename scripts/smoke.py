@@ -23,11 +23,11 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             f.write('{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"write_file","args":"ignored_file"}]}\n')
         t.wait_for_timeout(1800)
         assert t.evaluate('data.office.lead.events.length')==0
-        # Play a character scene and take Preview.png of full-room clubroom
+        # Play a character scene and take docs/preview.png of full-room clubroom
         t.locator('#world .walker.quiet').nth(3).click()
         t.locator('#scene').click()
         t.wait_for_selector('.walker.play',timeout=15000)
-        t.screenshot(path='Preview.png')
+        t.screenshot(path='docs/preview.png')
         # Cat toggles Recess off & on
         t.locator('#obj-recess').click()
         assert t.locator('.walker').count()==0
@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         assert t.locator('#settings').evaluate('el=>el.open')
         t.locator('#close').click()
         # Post a progress comment to #thesis with file/command insights AND an inline visual PNG
-        rb=t.request.post('http://127.0.0.1:5176/api/board',data=dict(agent='rrl',thread='#thesis',status='done',body='Found 5 key RRL papers on RAG faithfulness.',files=['notes/rrl.md'],commands=['python fetch_papers.py'],images=[str(Path('Preview.png').resolve())]))
+        rb=t.request.post('http://127.0.0.1:5176/api/board',data=dict(agent='rrl',thread='#thesis',status='done',body='Found 5 key RRL papers on RAG faithfulness.',files=['notes/rrl.md'],commands=['python fetch_papers.py'],images=[str(Path('docs/preview.png').resolve())]))
         assert rb.status==200
         t.locator('#obj-board').click()
         t.wait_for_function("document.querySelectorAll('#board-feed .post').length>=1")

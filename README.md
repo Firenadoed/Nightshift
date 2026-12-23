@@ -4,7 +4,7 @@
 
 Nightshift shows what your AI helpers are working on — searching research papers, running experiments, checking results, or writing code — as little characters at desks. It runs completely on your own computer, stays quiet until you invite a chat in with `/nightshift`, and keeps a clean progress board for every project.
 
-![Nightshift clubroom](Preview.png)
+![Nightshift clubroom](docs/preview.png)
 
 ---
 
@@ -106,12 +106,12 @@ Any local tool can update a desk or post a comment to the Message Board:
 
 ### Building & Packaging Locally
 - `dev.cmd build --release` builds with the project-local Rust install (run `dev.cmd setup` once on a fresh machine). The release binary embeds everything in `public/`.
-- `python smoke.py` runs end-to-end UI + opt-in + thread + mobile tests; `python voice_smoke.py` verifies all 6 characters with SmolLM2.
+- `python scripts/smoke.py` runs end-to-end UI + opt-in + thread + mobile tests; `python scripts/voice_smoke.py` verifies all 6 characters with SmolLM2.
 - Cut a local release (portable ZIP + NSIS installer + `SHA256SUMS.txt` in `dist\`):
   ```powershell
   powershell -NoProfile -ExecutionPolicy Bypass -File packaging\release.ps1
   ```
   On a clean checkout, `packaging\release.ps1` automatically runs `nightshift.exe --install-voice --voice-dir .` to fetch the pinned SmolLM2 model and `llama.cpp b6500` CPU runtime, verifies SHA-256 checksums in Rust, and bundles them into the NSIS installer (`voice/` stays excluded from Git). Pushing a `v*` tag runs the same pipeline in GitHub Actions and publishes a GitHub Release.
-- Artwork source files live in `Sprites/` (`Clubroom.aseprite`, `Recess.aseprite`), generated via `club.py` and packed with `sprites.py` (see `AGENTS.md`).
+- Artwork source files live in `Sprites/` (`Clubroom.aseprite`, `Recess.aseprite`), generated via `scripts/club.py` and packed with `scripts/sprites.py` (see `AGENTS.md`).
 
 </details>

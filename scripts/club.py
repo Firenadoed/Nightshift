@@ -2,7 +2,7 @@
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageColor, ImageFilter
 import random,math,sys
-out=Path(__file__).parent/'public'
+out=Path(__file__).resolve().parent.parent/'public'
 work=out.parent/'Sprites'
 work.mkdir(exist_ok=True)
 ink='#272037'
