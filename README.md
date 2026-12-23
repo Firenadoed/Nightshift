@@ -19,15 +19,17 @@ No Python, Node, or Rust is needed at runtime. Edge or Chrome provides the app w
 
 ## Connect your agents
 
-- **Antigravity** — automatic. Nightshift watches fresh session transcripts under `%USERPROFILE%\.gemini\antigravity\brain` and `antigravity-ide\brain` (`NIGHTSHIFT_BRAIN` overrides the roots). Activity from before launch is skipped.
-- **OpenCode** — in Nightshift open **Connections → Connect OpenCode**, then run `/reload` in OpenCode and use any tool. **Disconnect** removes the connector file (`%USERPROFILE%\.config\opencode\plugins\nightshift\index.ts`; respects `XDG_CONFIG_HOME`) — run `/reload` again to apply. A detected file does not prove the plugin loaded.
-- **Other tools** — send JSON to `POST http://127.0.0.1:5174/api/status`, for example in PowerShell:
+Harnesses never auto-connect. Edit your team in **Club Roster** (`club.md`, synced to `/nightshift`), then invoke `/nightshift` in a session when you want it in the club:
+
+- **Antigravity** — click **Club Roster → Save & Sync `/nightshift`** (writes `%USERPROFILE%\.gemini\config\skills\nightshift\SKILL.md`). Normal chats stay hidden; invoking `/nightshift` connects that session to Desk 01 (`lead`) and automatically seats spawned subagents at matching desks from `club.md`.
+- **OpenCode** — click **Club Roster → Save & Sync `/nightshift`** (writes `%USERPROFILE%\.config\opencode\commands\nightshift.md`) and **Connections → Connect OpenCode** (writes `%USERPROFILE%\.config\opencode\plugins\nightshift\index.ts`), then run `/reload` in OpenCode. Events only stream after you run `/nightshift` in a session.
+- **Other tools** — send JSON to `POST http://127.0.0.1:5174/api/status` using any desk ID from your `club.md` roster, for example in PowerShell:
 
   ```powershell
-  Invoke-RestMethod -Method Post -Uri http://127.0.0.1:5174/api/status -ContentType application/json -Body '{"agent":"dev","status":"working","message":"Running tests"}'
+  Invoke-RestMethod -Method Post -Uri http://127.0.0.1:5174/api/status -ContentType application/json -Body '{"agent":"rrl","status":"working","message":"Searching RRL papers"}'
   ```
 
-Desk IDs: `opencode antigravity dev qa res designer` and `pm arch ops gate codex claude`. States: `working idle blocked done`. Local API clients can also use `{"dev":"working","workflow":"Testing"}`. The dashboard keeps the last 40 signals per source in memory and returns a working desk to idle after 90 seconds without another signal. This is an observation timeout, not a completion event.
+Default Research Club desk IDs: `lead rrl exp verify critic viz` (Floor 1) and `method data stats writer ops archive` (Floor 2) — all customizable in `club.md`. States: `working idle blocked done`. Local API clients can also use `{"rrl":"working","workflow":"Searching papers"}`. The dashboard keeps the last 40 signals per source in memory and returns a working desk to idle after 90 seconds without another signal. This is an observation timeout, not a completion event.
 
 Select a seat or use the arrow keys to inspect activity. Switch floors to see the other six desks. Zoom, then drag the background to pan. **Recess** makes idle members wander, jump, sneak snacks and visit the cat — switch it off for still desks. The **Demo** tab uses sample data only.
 

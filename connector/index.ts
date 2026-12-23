@@ -4,9 +4,9 @@ export default Plugin.define({
   id: "nightshift",
   async setup(ctx) {
     const send = (status:string,message:string) => {
-      void fetch("http://127.0.0.1:5174/api/status", {
+      void fetch("http://127.0.0.1:5174/api/harness/opencode", {
         method:"POST", headers:{"Content-Type":"application/json"},
-        body: JSON.stringify({agent:"opencode",status,message}),
+        body: JSON.stringify({status,message}),
         signal: AbortSignal.timeout(800)
       }).catch(()=>{})
     }

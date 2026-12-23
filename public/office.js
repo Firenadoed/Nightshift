@@ -1,10 +1,24 @@
 const $=id=>document.getElementById(id)
-const icons={building:'M3 21h18M5 21V4h10v17m0-12h5v12M8 8h1m2 0h1M8 12h1m2 0h1M9 21v-5h2v5',team:'M3 20v-2a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v2M9 10a4 4 0 1 1 0-8 4 4 0 0 1 0 8M16 3q6 3 0 7m2 4q4 1 3 6',plug:'M7 3v6m10-6v6M4 9h16M6 9v3a6 6 0 0 0 12 0V9m-6 9v4',camera:'M3 7h4l2-3h6l2 3h4v13H3ZM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0'}
+const icons={building:'M3 21h18M5 21V4h10v17m0-12h5v12M8 8h1m2 0h1M8 12h1m2 0h1M9 21v-5h2v5',team:'M3 20v-2a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v2M9 10a4 4 0 1 1 0-8 4 4 0 0 1 0 8M16 3q6 3 0 7m2 4q4 1 3 6',plug:'M7 3v6m10-6v6M4 9h16M6 9v3a6 6 0 0 0 12 0V9m-6 9v4',edit:'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z',camera:'M3 7h4l2-3h6l2 3h4v13H3ZM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0'}
 const icon=name=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" width="17" height="17" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[name]}"/></svg>`
 document.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=icon(e.dataset.icon))
-document.querySelector('.crumb').textContent='/　 Agent clubroom'
-const roles=['opencode','antigravity','dev','qa','res','designer','pm','arch','ops','gate','codex','claude']
-const titles=['OpenCode','Antigravity','Developer','QA','Research','Designer','Manager','Architect','DevOps','Review','Codex','Claude']
+document.querySelector('.crumb').textContent='/　 Research clubroom'
+const defaultRoster=[
+  {id:'lead',name:'Club Lead',job:'Coordinates the research question, delegates to members, and synthesizes findings'},
+  {id:'rrl',name:'RRL Searcher',job:'Searches related literature (RRL), papers, prior work, and citations'},
+  {id:'exp',name:'Experimenter',job:'Writes experiment code, runs trials and ablations, and logs metrics'},
+  {id:'verify',name:'Verifier',job:'Re-runs checks, verifies numbers, tests edge cases, and catches leaks or bugs'},
+  {id:'critic',name:'Peer Reviewer',job:'Critiques methodology, checks claims against evidence, and flags gaps'},
+  {id:'viz',name:'Visuals',job:'Creates charts, diagrams, comparison tables, and clean visual summaries'},
+  {id:'method',name:'Methodologist',job:'Designs experimental methodology, hypotheses, and evaluation protocols'},
+  {id:'data',name:'Data Curator',job:'Prepares datasets, checks splits, and prevents data leakage'},
+  {id:'stats',name:'Statistician',job:'Runs statistical tests, confidence intervals, and error analysis'},
+  {id:'writer',name:'Paper Writer',job:'Drafts structured reports, RRL sections, and clear summaries'},
+  {id:'ops',name:'Lab Ops',job:'Manages environments, dependencies, reproducible scripts, and tooling'},
+  {id:'archive',name:'Archivist',job:'Organizes notes, BibTeX citations, and experiment artifacts'}
+]
+const rosterList=()=>Array.isArray(data.roster)&&data.roster.length?data.roster:defaultRoster
+const desk=i=>rosterList()[i]||defaultRoster[i]||{id:`desk${i+1}`,name:`Desk ${i+1}`,job:''}
 const cast=[
   ['Komaro Michinoku','General affairs','Sleepy, earnest and brilliant at math. Saves half her anpan for Ume.',32,560],
   ['Ume Mizunoe','Secretary','A literary ace. Can proofread a speech in minutes but needs Komaro’s help with algebra.',23,460],
@@ -16,20 +30,20 @@ const cast=[
 // ABEMA character profiles. No verified measurement for the adviser.
 const heights=[131,175,148,160,167,null]
 const stature=j=>(heights[j]??160)/160
-const tasks=['Implement the map comparison view','Review the new office layout','Build the data import pipeline','Check desktop and mobile layouts','Compare cluster stability scores','Design the new map legend','Plan the next release','Review the event stream design','Prepare a local release build','Audit the release checklist','Refactor the sidebar','Check the latest notes']
-const examples=['Reviewed the current implementation.','Checking the next step against the project requirements.','Opened the workspace and loaded the task.']
-const demo=roles.map((id,i)=>{
+const tasks=['Coordinate the ablation study plan','Search 2024–2026 papers on RAG faithfulness','Run baseline vs proposed benchmark','Verify test split for data leakage','Review methodology for confounders','Plot accuracy vs latency curve','Draft evaluation protocol','Clean and deduplicate corpus','Compute bootstrap confidence intervals','Draft RRL comparison table','Pin Python environment requirements','Export BibTeX citations']
+const examples=['Reviewed the current findings.','Checking the next step against the club roster.','Opened the workspace and loaded the task.']
+const demo=defaultRoster.map((d,i)=>{
   const status=['working','working','working','blocked','idle','working'][i%6]
   return {status,events:[status==='blocked'?'Waiting for review before continuing.':status==='idle'?'Paused after the last check.':tasks[i],...examples].map((text,j)=>({status:j?'working':status,text,time:Date.now()-1000*(12+i*7+93*j)}))}
 })
-let sample=localStorage.nightshiftMode==='demo',data={},online=false,chosen=0,scale=1,x=0,y=0,drag
+let sample=localStorage.nightshiftMode==='demo',data={},online=false,chosen=0,scale=1,x=0,y=0,drag,defaultClubMd=''
 const seatNodes=[]
 const floor=()=>Math.floor(chosen/6)
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const trim=(s,n)=>s.length>n?s.slice(0,n-1)+'…':s
-const agent=i=>sample?demo[i]:data.office?.[roles[i]]||{status:'idle',events:[]}
+const agent=i=>sample?demo[i]:data.office?.[desk(i).id]||{status:'idle',events:[]}
 const shortName=i=>cast[i%6][0].split(' ')[i%6===5?1:0]
-const name=i=>sample?shortName(i):(agent(i).label||titles[i])
+const name=i=>sample?shortName(i):(agent(i).label||desk(i).name)
 const tagName=i=>trim(name(i),18)
 const pad=n=>String(n).padStart(2,'0')
 const avatar=i=>`<img class="portrait" src="avatar${i%6}.png" alt="">`
@@ -39,7 +53,7 @@ function draw(){
   const f=floor()
   $('demo').classList.toggle('on',sample);$('live').classList.toggle('on',!sample)
   $('floor').textContent=`Floor ${f+1} / 2`
-  $('floorName').textContent=f?'Art club':'Code club'
+  $('floorName').textContent=f?'Lab annex':'Research club'
   $('world').style.backgroundImage=`url(room${f}.png)`
   // Seats are built once and updated in place. Recreating them on every
   // draw() would restart each member's CSS animation (snapping the pose
@@ -81,9 +95,10 @@ function draw(){
     count+=Number(a.status==='working')
   }
   $('count').textContent=`${count} working · 6 desks`
-  const a=agent(chosen),ev=a.events
-  const sub=!sample&&a.label?` · ${titles[chosen]}`:''
-  $('details').innerHTML=`<div class="profile">${avatar(chosen)}<div><h3>${esc(name(chosen))}</h3><div class="row"><span class="badge ${a.status}"><i></i>${a.status}</span><span class="meta">Desk ${pad(chosen+1)}${sub}</span></div></div></div>
+  const a=agent(chosen),ev=a.events,d=desk(chosen)
+  const sub=!sample&&a.label&&a.label!==d.name?` · ${d.name}`:` · ${d.id}`
+  $('details').innerHTML=`<div class="profile">${avatar(chosen)}<div><h3>${esc(name(chosen))}</h3><div class="row"><span class="badge ${a.status}"><i></i>${a.status}</span><span class="meta">Desk ${pad(chosen+1)}${esc(sub)}</span></div></div></div>
+  ${d.job?`<h4>CLUB JOB</h4><p class="job-line">${esc(d.job)}</p>`:''}
   <h4>${sample?'ASSIGNMENT':'LATEST SIGNAL'}</h4><p id="task"></p>
   <div class="bio"><b>${cast[chosen%6][0]}</b>${heights[chosen%6]?` · ${heights[chosen%6]} cm`:''}<br>${cast[chosen%6][1]}<p>${cast[chosen%6][2]}</p><button id="scene">▶ Play character scene</button></div>
   <div class="feed"><h2>${icon('camera')} Work snapshots</h2></div>`
@@ -92,10 +107,10 @@ function draw(){
     trips.forEach(stopTrip);trips=[]
     startTrip(performance.now(),chosen%6)
   }
-  $('task').textContent=sample?titles[chosen]+' · '+tasks[chosen]:ev[0]?.text||'No activity reported yet.'
+  $('task').textContent=sample?d.name+' · '+tasks[chosen]:ev[0]?.text||'No activity reported yet.'
   if(!ev.length){
     const p=document.createElement('p')
-    p.textContent=chosen===0?(data.connections?.plugin?'Waiting for a new tool call. Use /reload in OpenCode after installation.':'Connect OpenCode to see tool calls here. Open Connections for setup.'):chosen===1?'Listening for new Antigravity activity. Start a task in the IDE.':'Send a status update for '+roles[chosen]+' via the local API.'
+    p.textContent=chosen===0?'Waiting for /nightshift. Invoke /nightshift in Antigravity or OpenCode to connect a session here.':'Delegates matching '+d.name+' ('+d.id+') appear here automatically, or POST to /api/status.'
     $('details').append(p)
   }
   for(const e of ev){
@@ -106,8 +121,11 @@ function draw(){
   }
   $('signal').textContent=sample?'Demo · Sample activity':online?'Local server connected':'Server disconnected'
   $('signal').parentElement.style.setProperty('--state',sample?'#bba5ff':online?'#63e7bc':'#ffb363')
-  $('ag').textContent=data.connections?.folders?`Watching ${data.connections.folders} local transcript files`:'Waiting for a compatible local log'
-  $('oc').textContent=data.connections?.plugin?'Connector file detected':'Connector not installed'
+  const sk=data.connections?.skills||{}
+  $('skills-status').textContent=`Antigravity skill: ${sk.antigravity?'synced':'not synced'} · OpenCode command: ${sk.opencode?'synced':'not synced'}`
+  const opted=data.connections?.opted_in||0
+  $('ag').textContent=opted?`${opted} session${opted===1?'':'s'} connected via /nightshift`:(data.connections?.folders?`Standby (${data.connections.folders} local transcripts; waiting for /nightshift)`:'Waiting for /nightshift in Antigravity')
+  $('oc').textContent=data.connections?.plugin?(data.connections?.opencode_active?'Plugin installed · session connected via /nightshift':'Plugin installed · waiting for /nightshift'):'Connector not installed'
   const plugin=!!data.connections?.plugin
   $('oc-connect').textContent=plugin?'Reinstall connector':'Connect OpenCode'
   $('oc-disconnect').hidden=!plugin
@@ -132,19 +150,62 @@ $('viewport').onpointerdown=e=>{if(scale>1&&!e.target.closest('button')){drag=[e
 $('viewport').onpointermove=e=>{if(drag){x=e.clientX-drag[0];y=e.clientY-drag[1];zoom(scale)}}
 $('viewport').onlostpointercapture=()=>drag=null
 $('connect').onclick=()=>$('settings').showModal();$('close').onclick=()=>$('settings').close()
+$('club-close').onclick=()=>$('club-dialog').close()
+$('club-btn').onclick=async()=>{
+  $('club-status').textContent='Loading…'
+  $('club-dialog').showModal()
+  try{
+    const r=await fetch('/api/club')
+    const j=await r.json()
+    $('club-path').textContent=j.path||''
+    $('club-md').value=j.markdown||''
+    defaultClubMd=j.default_markdown||''
+    $('club-status').textContent=''
+  }catch(e){$('club-status').textContent=`Failed to load: ${e.message}`}
+}
+$('club-reset').onclick=()=>{if(defaultClubMd){$('club-md').value=defaultClubMd;$('club-status').textContent='Loaded default template (click Save & Sync to apply).'}}
+$('club-save').onclick=async()=>{
+  const b=$('club-save');b.disabled=true;$('club-status').textContent='Saving…'
+  try{
+    const r=await fetch('/api/club',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({markdown:$('club-md').value,sync:true})})
+    const j=await r.json().catch(()=>({}))
+    if(!r.ok||!j.ok)throw Error(j.error||`HTTP ${r.status}`)
+    $('club-status').textContent=j.synced?.ok?'Saved club.md and synced /nightshift to Antigravity & OpenCode.':'Saved club.md (some skill sync failed).'
+  }catch(e){$('club-status').textContent=`Save failed: ${e.message}`}
+  b.disabled=false
+}
+$('sync-skills').onclick=async()=>{
+  const b=$('sync-skills');b.disabled=true;$('sync-action').textContent='Syncing…'
+  try{
+    const r=await fetch('/api/club/sync',{method:'POST'})
+    const j=await r.json().catch(()=>({}))
+    if(!r.ok||!j.ok)throw Error(j.antigravity?.error||j.opencode?.error||`HTTP ${r.status}`)
+    $('sync-action').textContent='Synced /nightshift to Antigravity & OpenCode.'
+  }catch(e){$('sync-action').textContent=`Sync failed: ${e.message}`}
+  b.disabled=false
+}
+$('disconnect-sessions').onclick=async()=>{
+  const b=$('disconnect-sessions');b.disabled=true;$('sync-action').textContent='Disconnecting…'
+  try{
+    const r=await fetch('/api/session/disconnect',{method:'POST'})
+    if(!r.ok)throw Error(`HTTP ${r.status}`)
+    $('sync-action').textContent='Disconnected active sessions. Run /nightshift to reconnect.'
+  }catch(e){$('sync-action').textContent=`Failed: ${e.message}`}
+  b.disabled=false
+}
 async function connector(endpoint,button){
   const b=$(button);b.disabled=true;$('oc-action').textContent='Working…'
   try{
     const r=await fetch(endpoint,{method:'POST'})
     const j=await r.json().catch(()=>({}))
     if(!r.ok||!j.ok)throw Error(j.error||`HTTP ${r.status}`)
-    $('oc-action').textContent=endpoint==='/api/connect'?'Connected. Now run /reload in OpenCode, then run a tool.':'Disconnected. Run /reload in OpenCode to apply.'
+    $('oc-action').textContent=endpoint==='/api/connect'?'Plugin installed. Run /reload in OpenCode, then /nightshift when ready to connect.':'Disconnected. Run /reload in OpenCode to apply.'
   }catch(e){$('oc-action').textContent=`Connector failed: ${e.message}`}
   b.disabled=false
 }
 $('oc-connect').onclick=()=>connector('/api/connect','oc-connect')
 $('oc-disconnect').onclick=()=>connector('/api/disconnect','oc-disconnect')
-document.onkeydown=e=>{if(!$('settings').open){if(e.key==='ArrowRight')$('next').click();if(e.key==='ArrowLeft')$('prev').click()}}
+document.onkeydown=e=>{if(!$('settings').open&&!$('club-dialog').open){if(e.key==='ArrowRight')$('next').click();if(e.key==='ArrowLeft')$('prev').click()}}
 function clock(){$('clock').textContent=format(Date.now())+'   ·   Local time'}
 // Recess is cosmetic: it never writes to the server or the signal history.
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')

@@ -1,429 +1,1200 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use serde_json::{Value,json};
+use serde_json::{Map, Value, json};
 use std::{
-    collections::{HashMap,VecDeque},env,fs,
-    io::{Read,Seek,SeekFrom},
-    path::PathBuf,process::{Child,Command},
-    sync::{Arc,Mutex},thread,
-    time::{Duration,SystemTime,UNIX_EPOCH},
+    collections::{HashMap, HashSet, VecDeque},
+    env, fs,
+    io::{Read, Seek, SeekFrom},
+    path::PathBuf,
+    process::{Child, Command},
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tiny_http::{Server,Response,Request,Header,Method};
-include!(concat!(env!("OUT_DIR"),"/assets.rs"));
-const ROLES:[&str;12]=["opencode","antigravity","dev","qa","res","designer","pm","arch","ops","gate","codex","claude"];
-const SUBAGENT_DESKS:[&str;8]=["dev","res","qa","designer","arch","ops","gate","pm"];
-type State=Arc<Mutex<Value>>;
-const CONNECTOR:&str=include_str!("../connector/index.ts");
-fn plugin_path()->PathBuf{
-    let home=PathBuf::from(env::var_os("USERPROFILE").or_else(||env::var_os("HOME")).unwrap_or_default());
-    env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(||home.join(".config")).join("opencode/plugins/nightshift/index.ts")
+use tiny_http::{Header, Method, Request, Response, Server};
+
+include!(concat!(env!("OUT_DIR"), "/assets.rs"));
+
+const CONNECTOR: &str = include_str!("../connector/index.ts");
+
+const DEFAULT_CLUB_MD: &str = r#"---
+name: nightshift
+description: Connect this session to the Nightshift Research Club and delegate tasks across the club roster.
+---
+
+# Nightshift Research Club
+
+You are connected to **Nightshift** (`http://127.0.0.1:5174`).
+As the **Club Lead** (`lead`), break complex research tasks into focused jobs and delegate them to the matching club members below.
+
+## Club Roster
+
+| Desk | ID | Name | Keywords | Job |
+| :--- | :--- | :--- | :--- | :--- |
+| 01 | `lead` | Club Lead | lead, coord, manager, orchestr, pm | Coordinates the research question, delegates to members, and synthesizes findings |
+| 02 | `rrl` | RRL Searcher | rrl, literature, research, paper, citation, search, explore, browser | Searches related literature (RRL), papers, prior work, and citations |
+| 03 | `exp` | Experimenter | exp, experiment, train, bench, ablation, dev, code, impl | Writes experiment code, runs trials and ablations, and logs metrics |
+| 04 | `verify` | Verifier | verif, check, qa, test, reprod, audit, debug, valid | Re-runs checks, verifies numbers, tests edge cases, and catches leaks or bugs |
+| 05 | `critic` | Peer Reviewer | critic, review, gate, flaw, weakness, rebuttal | Critiques methodology, checks claims against evidence, and flags gaps |
+| 06 | `viz` | Visuals | viz, chart, plot, figure, diagram, design, ui | Creates charts, diagrams, comparison tables, and clean visual summaries |
+| 07 | `method` | Methodologist | method, arch, protocol, plan, hypothesis | Designs experimental methodology, hypotheses, and evaluation protocols |
+| 08 | `data` | Data Curator | data, dataset, clean, schema, preprocess, etl | Prepares datasets, checks splits, and prevents data leakage |
+| 09 | `stats` | Statistician | stat, metric, significan, analysis, analyst | Runs statistical tests, confidence intervals, and error analysis |
+| 10 | `writer` | Paper Writer | writ, draft, doc, report, latex, section, abstract | Drafts structured reports, RRL sections, and clear summaries |
+| 11 | `ops` | Lab Ops | ops, env, gpu, infra, deploy, setup, ci | Manages environments, dependencies, reproducible scripts, and tooling |
+| 12 | `archive` | Archivist | archiv, note, log, index, bib, reference | Organizes notes, BibTeX citations, and experiment artifacts |
+
+## How to Work as the Club
+
+1. **Delegate when a task spans multiple roles.** For quick one-step questions, handle it directly as Club Lead.
+2. **Use the exact member Name or ID as the subagent `Role`** (e.g. `RRL Searcher`, `Experimenter`, `Verifier`, `Peer Reviewer`). Nightshift matches subagents to their desks automatically.
+3. **In Antigravity:** Invoking `/nightshift` connects this session automatically; spawned subagents appear at their desks with no extra API calls needed.
+4. **In OpenCode:** First opt this session in by posting `{"harness":"opencode"}` to `POST http://127.0.0.1:5174/api/session/connect`, then post member updates to `POST http://127.0.0.1:5174/api/status`.
+5. **Other harnesses:** Report desk updates via `POST http://127.0.0.1:5174/api/status` with JSON `{"agent":"<id>","status":"working|idle|blocked|done","message":"<short task>"}` when a member starts (`working`), gets stuck (`blocked`), or finishes (`done`).
+"#;
+
+#[derive(Clone)]
+struct DeskSpec {
+    id: String,
+    name: String,
+    keywords: Vec<String>,
+    job: String,
 }
-fn now()->u64{SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64}
-fn update(state:&mut Value,id:&str,status:&str,text:&str){
-    let agent=&mut state["office"][id];
-    agent["status"]=json!(status);
-    let history=agent["events"].as_array_mut().unwrap();
-    history.insert(0,json!({"time":now(),"text":text.chars().take(240).collect::<String>(),"status":status}));
-    history.truncate(40);
-}
-fn set_label(state:&mut Value,id:&str,label:Option<&str>){
-    let agent=&mut state["office"][id];
-    match label{
-        Some(l) if !l.is_empty()=>{agent["label"]=json!(l.chars().take(60).collect::<String>());}
-        _=>{if let Some(obj)=agent.as_object_mut(){obj.remove("label");}}
+
+impl DeskSpec {
+    fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "name": self.name,
+            "keywords": self.keywords,
+            "job": self.job,
+        })
     }
 }
-fn clean_arg(val:&Value)->Option<String>{
-    let raw=val.as_str()?.trim();
-    if raw.is_empty(){return None}
-    let decoded=if raw.starts_with('"')&&raw.ends_with('"'){
-        serde_json::from_str::<String>(raw).unwrap_or_else(|_|raw.to_string())
-    }else{raw.to_string()};
-    let one_line=decoded.split_whitespace().collect::<Vec<_>>().join(" ");
-    if one_line.is_empty(){None}else{Some(one_line.chars().take(80).collect())}
+
+struct AppState {
+    roster: Vec<DeskSpec>,
+    office: Map<String, Value>,
+    opencode_active: bool,
+    folders: usize,
+    opted_in: usize,
+    generation: u64,
 }
-fn extract_conversation_id(content:&str)->Option<String>{
-    let idx=content.find("\"conversationId\"")?;
-    let rest=&content[idx+"\"conversationId\"".len()..];
-    let colon=rest.find(':')?;
-    let after=&rest[colon+1..].trim_start();
-    let quoted=after.strip_prefix('"')?;
-    let end=quoted.find('"')?;
-    let id=&quoted[..end];
-    if id.is_empty(){None}else{Some(id.to_string())}
+
+impl AppState {
+    fn new(roster: Vec<DeskSpec>) -> Self {
+        let mut office = Map::new();
+        for d in &roster {
+            office.insert(d.id.clone(), json!({"events": [], "status": "idle"}));
+        }
+        Self {
+            roster,
+            office,
+            opencode_active: false,
+            folders: 0,
+            opted_in: 0,
+            generation: 0,
+        }
+    }
+
+    fn lead_id(&self) -> String {
+        self.roster
+            .first()
+            .map(|d| d.id.clone())
+            .unwrap_or_else(|| "lead".to_string())
+    }
+
+    fn apply_roster(&mut self, roster: Vec<DeskSpec>) {
+        let mut next_office = Map::new();
+        for d in &roster {
+            let entry = self
+                .office
+                .remove(&d.id)
+                .unwrap_or_else(|| json!({"events": [], "status": "idle"}));
+            next_office.insert(d.id.clone(), entry);
+        }
+        self.roster = roster;
+        self.office = next_office;
+    }
+
+    fn update(&mut self, id: &str, status: &str, text: &str) {
+        let Some(agent) = self.office.get_mut(id) else {
+            return;
+        };
+        agent["status"] = json!(status);
+        if let Some(history) = agent["events"].as_array_mut() {
+            history.insert(
+                0,
+                json!({
+                    "time": now(),
+                    "text": text.chars().take(240).collect::<String>(),
+                    "status": status
+                }),
+            );
+            history.truncate(40);
+        }
+    }
+
+    fn set_label(&mut self, id: &str, label: Option<&str>) {
+        let Some(agent) = self.office.get_mut(id) else {
+            return;
+        };
+        match label {
+            Some(l) if !l.is_empty() => {
+                agent["label"] = json!(l.chars().take(60).collect::<String>());
+            }
+            _ => {
+                if let Some(obj) = agent.as_object_mut() {
+                    obj.remove("label");
+                }
+            }
+        }
+    }
+
+    fn snapshot(&self) -> Value {
+        let ag_skill = antigravity_skill_path();
+        let oc_cmd = opencode_command_path();
+        json!({
+            "office": self.office,
+            "roster": self.roster.iter().map(DeskSpec::to_json).collect::<Vec<_>>(),
+            "connections": {
+                "folders": self.folders,
+                "opted_in": self.opted_in,
+                "plugin": plugin_path().is_file(),
+                "opencode_active": self.opencode_active,
+                "skills": {
+                    "antigravity": ag_skill.is_file(),
+                    "opencode": oc_cmd.is_file(),
+                }
+            }
+        })
+    }
 }
-fn preferred_desk(role:&str,type_name:&str)->&'static str{
-    let key=format!("{} {}",role,type_name).to_ascii_lowercase();
-    let has=|terms:&[&str]|terms.iter().any(|t|key.contains(t));
-    if has(&["research","explore","investigat","analyst","browser","search"]){"res"}
-    else if has(&["qa","test","verif","debug","bug","audit"]){"qa"}
-    else if has(&["design","ui","ux","css","style","image","visual","frontend"]){"designer"}
-    else if has(&["arch","plan","system","schema","database","data"]){"arch"}
-    else if has(&["deploy","ops","devops","ci","infra","perf","optimiz","security"]){"ops"}
-    else if has(&["review","gate","lint","critic"]){"gate"}
-    else if has(&["pm","manager","coord","lead","orchestr","swarm"]){"pm"}
-    else{"dev"}
+
+type State = Arc<Mutex<AppState>>;
+
+fn home_dir() -> PathBuf {
+    PathBuf::from(
+        env::var_os("USERPROFILE")
+            .or_else(|| env::var_os("HOME"))
+            .unwrap_or_default(),
+    )
 }
-fn pick_desk(state:&State,role:&str,type_name:&str)->&'static str{
-    let pref=preferred_desk(role,type_name);
-    let s=state.lock().unwrap();
-    if s["office"][pref]["status"]!="working"{return pref}
-    SUBAGENT_DESKS.into_iter().find(|d|s["office"][*d]["status"]!="working").unwrap_or(pref)
+
+fn xdg_config_dir() -> PathBuf {
+    env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_dir().join(".config"))
 }
-fn active_step_title(args:&Value)->Option<String>{
-    let steps_val=args.get("steps")?;
-    let parsed:Value=if let Some(s)=steps_val.as_str(){
+
+fn plugin_path() -> PathBuf {
+    xdg_config_dir().join("opencode/plugins/nightshift/index.ts")
+}
+
+fn antigravity_skill_path() -> PathBuf {
+    home_dir().join(".gemini/config/skills/nightshift/SKILL.md")
+}
+
+fn opencode_command_path() -> PathBuf {
+    xdg_config_dir().join("opencode/commands/nightshift.md")
+}
+
+fn club_path() -> PathBuf {
+    if let Some(p) = env::var_os("NIGHTSHIFT_CLUB") {
+        return PathBuf::from(p);
+    }
+    env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(xdg_config_dir)
+        .join("Nightshift/club.md")
+}
+
+fn load_or_create_club_md() -> String {
+    let path = club_path();
+    if let Ok(md) = fs::read_to_string(&path)
+        && !md.trim().is_empty()
+    {
+        return md;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(&path, DEFAULT_CLUB_MD);
+    DEFAULT_CLUB_MD.to_string()
+}
+
+fn clean_id(raw: &str) -> String {
+    raw.trim()
+        .trim_matches('`')
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(24)
+        .collect()
+}
+
+fn parse_club_md(md: &str) -> Vec<DeskSpec> {
+    let defaults = parse_table_rows(DEFAULT_CLUB_MD);
+    let mut parsed = parse_table_rows(md);
+    if parsed.is_empty() {
+        return defaults;
+    }
+    let mut seen: HashSet<String> = parsed.iter().map(|d| d.id.clone()).collect();
+    for fallback in defaults {
+        if parsed.len() >= 12 {
+            break;
+        }
+        if seen.insert(fallback.id.clone()) {
+            parsed.push(fallback);
+        }
+    }
+    parsed.truncate(12);
+    parsed
+}
+
+fn parse_table_rows(md: &str) -> Vec<DeskSpec> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for line in md.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('|') {
+            continue;
+        }
+        let cells: Vec<&str> = trimmed
+            .trim_matches('|')
+            .split('|')
+            .map(str::trim)
+            .collect();
+        if cells.len() < 4 {
+            continue;
+        }
+        if cells
+            .iter()
+            .all(|c| c.chars().all(|ch| ch == '-' || ch == ':' || ch == ' '))
+        {
+            continue;
+        }
+        // Support 5 columns: | Desk | ID | Name | Keywords | Job |
+        // or 4 columns:      | ID | Name | Keywords | Job |
+        let (id_raw, name_raw, kw_raw, job_raw) = if cells.len() >= 5 {
+            (cells[1], cells[2], cells[3], cells[4])
+        } else {
+            (cells[0], cells[1], cells[2], cells[3])
+        };
+        let lower_id = id_raw.to_ascii_lowercase();
+        if lower_id == "id" || lower_id == "desk id" || name_raw.eq_ignore_ascii_case("name") {
+            continue;
+        }
+        let id = clean_id(id_raw);
+        let name = name_raw.trim_matches('*').trim().to_string();
+        if id.is_empty() || name.is_empty() || !seen.insert(id.clone()) {
+            continue;
+        }
+        let keywords: Vec<String> = kw_raw
+            .split(',')
+            .map(|k| k.trim().trim_matches('`').to_ascii_lowercase())
+            .filter(|k| !k.is_empty())
+            .collect();
+        let job = job_raw.trim().to_string();
+        out.push(DeskSpec {
+            id,
+            name,
+            keywords,
+            job,
+        });
+        if out.len() >= 12 {
+            break;
+        }
+    }
+    out
+}
+
+fn sync_skills(md: &str) -> Value {
+    let ag_path = antigravity_skill_path();
+    let oc_path = opencode_command_path();
+    let write_one = |p: &PathBuf, content: &str| -> Result<(), String> {
+        if let Some(parent) = p.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::write(p, content).map_err(|e| e.to_string())
+    };
+    let ag_res = write_one(&ag_path, md);
+    let oc_res = write_one(&oc_path, md);
+    json!({
+        "ok": ag_res.is_ok() && oc_res.is_ok(),
+        "antigravity": {
+            "ok": ag_res.is_ok(),
+            "path": ag_path.to_string_lossy(),
+            "error": ag_res.err(),
+        },
+        "opencode": {
+            "ok": oc_res.is_ok(),
+            "path": oc_path.to_string_lossy(),
+            "error": oc_res.err(),
+        }
+    })
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn clean_arg(val: &Value) -> Option<String> {
+    let raw = val.as_str()?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let decoded = if raw.starts_with('"') && raw.ends_with('"') {
+        serde_json::from_str::<String>(raw).unwrap_or_else(|_| raw.to_string())
+    } else {
+        raw.to_string()
+    };
+    let one_line = decoded.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one_line.is_empty() {
+        None
+    } else {
+        Some(one_line.chars().take(80).collect())
+    }
+}
+
+fn extract_conversation_id(content: &str) -> Option<String> {
+    let idx = content.find("\"conversationId\"")?;
+    let rest = &content[idx + "\"conversationId\"".len()..];
+    let colon = rest.find(':')?;
+    let after = &rest[colon + 1..].trim_start();
+    let quoted = after.strip_prefix('"')?;
+    let end = quoted.find('"')?;
+    let id = &quoted[..end];
+    if id.is_empty() {
+        None
+    } else {
+        Some(id.to_string())
+    }
+}
+
+fn preferred_desk(roster: &[DeskSpec], role: &str, type_name: &str) -> String {
+    let key = format!("{} {}", role, type_name).to_ascii_lowercase();
+    let candidates = if roster.len() > 1 {
+        &roster[1..]
+    } else {
+        roster
+    };
+    // 1. Exact ID or name match
+    for d in candidates {
+        if key.contains(&d.id) || key.contains(&d.name.to_ascii_lowercase()) {
+            return d.id.clone();
+        }
+    }
+    // 2. Keyword match
+    for d in candidates {
+        if d.keywords.iter().any(|kw| key.contains(kw.as_str())) {
+            return d.id.clone();
+        }
+    }
+    // 3. Fallback to Desk 03 (exp) or Desk 02 (rrl) or Desk 01
+    roster
+        .get(2)
+        .or_else(|| roster.get(1))
+        .or_else(|| roster.first())
+        .map(|d| d.id.clone())
+        .unwrap_or_else(|| "lead".to_string())
+}
+
+fn pick_desk(state: &State, role: &str, type_name: &str) -> String {
+    let s = state.lock().unwrap();
+    let pref = preferred_desk(&s.roster, role, type_name);
+    let busy = s
+        .office
+        .get(&pref)
+        .and_then(|v| v["status"].as_str())
+        == Some("working");
+    if !busy {
+        return pref;
+    }
+    let candidates = if s.roster.len() > 1 {
+        &s.roster[1..]
+    } else {
+        &s.roster[..]
+    };
+    candidates
+        .iter()
+        .find(|d| {
+            s.office
+                .get(&d.id)
+                .and_then(|v| v["status"].as_str())
+                != Some("working")
+        })
+        .map(|d| d.id.clone())
+        .unwrap_or(pref)
+}
+
+fn active_step_title(args: &Value) -> Option<String> {
+    let steps_val = args.get("steps")?;
+    let parsed: Value = if let Some(s) = steps_val.as_str() {
         serde_json::from_str(s).ok()?
-    }else{steps_val.clone()};
-    for step in parsed.as_array()?{
-        if step["status"].as_str()==Some("in_progress"){
-            if let Some(title)=step["title"].as_str(){
-                let clean=title.split_whitespace().collect::<Vec<_>>().join(" ");
-                if !clean.is_empty(){return Some(clean.chars().take(80).collect())}
+    } else {
+        steps_val.clone()
+    };
+    for step in parsed.as_array()? {
+        if step["status"].as_str() == Some("in_progress")
+            && let Some(title) = step["title"].as_str()
+        {
+            let clean = title.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !clean.is_empty() {
+                return Some(clean.chars().take(80).collect());
             }
         }
     }
     None
 }
+
+fn is_nightshift_trigger(record: &Value) -> bool {
+    match record["type"].as_str() {
+        Some("USER_INPUT") => record.to_string().to_ascii_lowercase().contains("/nightshift"),
+        Some("PLANNER_RESPONSE") => record["tool_calls"]
+            .as_array()
+            .is_some_and(|calls| {
+                calls.iter().any(|c| {
+                    let tool = c["name"].as_str().unwrap_or("");
+                    if !tool.contains("read") && !tool.contains("view") {
+                        return false;
+                    }
+                    let args = c["args"].to_string().to_ascii_lowercase();
+                    args.contains("nightshift/skill.md") || args.contains("nightshift\\\\skill.md")
+                })
+            }),
+        _ => false,
+    }
+}
+
 #[derive(Default)]
-struct Tracker{
-    desks:HashMap<String,(&'static str,Option<String>)>,
-    pending:HashMap<String,VecDeque<(String,String)>>,
+struct Tracker {
+    opted_in: HashSet<String>,
+    desks: HashMap<String, (String, Option<String>)>,
+    pending: HashMap<String, VecDeque<(String, String)>>,
+    generation: u64,
 }
-impl Tracker{
-    fn desk_for(&mut self,session:&str,record:&Value,state:&State)->(&'static str,Option<String>){
-        if let Some(entry)=self.desks.get(session){return entry.clone()}
-        if record["type"].as_str()==Some("SYSTEM_MESSAGE")
-            &&record["content"].as_str().is_some_and(|c|c.contains("sender="))
-        {
-            let desk=pick_desk(state,"Subagent","");
-            let entry=(desk,Some("Subagent".to_string()));
-            self.desks.insert(session.to_string(),entry.clone());
-            return entry;
+
+fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value) {
+    let is_child = tracker.desks.contains_key(session);
+    if !is_child && !tracker.opted_in.contains(session) {
+        if is_nightshift_trigger(record) {
+            tracker.opted_in.insert(session.to_string());
+            let mut s = state.lock().unwrap();
+            let lead = s.lead_id();
+            s.opted_in = tracker.opted_in.len();
+            s.update(&lead, "working", "Connected via /nightshift");
         }
-        ("antigravity",None)
+        return;
     }
-}
-fn activity(state:&State,tracker:&mut Tracker,session:&str,record:&Value){
-    let (desk,label)=tracker.desk_for(session,record,state);
-    let emit=|status:&str,text:&str|{
-        let mut s=state.lock().unwrap();
-        if let Some(ref l)=label{set_label(&mut s,desk,Some(l))}
-        update(&mut s,desk,status,text);
+
+    let (desk, label, is_lead) = if let Some((d, l)) = tracker.desks.get(session) {
+        (d.clone(), l.clone(), false)
+    } else {
+        let lead = state.lock().unwrap().lead_id();
+        (lead, None, true)
     };
-    match record["type"].as_str(){
-        Some("USER_INPUT")=>emit("working","Received a new request"),
-        Some("SYSTEM_MESSAGE")=>{
-            if desk!="antigravity"{emit("working","Started subagent task")}
+
+    let emit = |status: &str, text: &str| {
+        let mut s = state.lock().unwrap();
+        if let Some(ref l) = label {
+            s.set_label(&desk, Some(l));
         }
-        Some("PLANNER_RESPONSE")=>{
-            if let Some(calls)=record["tool_calls"].as_array().filter(|x|!x.is_empty()){
-                for call in calls{
-                    let tool=call["name"].as_str().unwrap_or("");
-                    let args=&call["args"];
-                    if tool=="invoke_subagent"{
-                        let role=args.get("Role").and_then(clean_arg).unwrap_or_else(||"Subagent".to_string());
-                        let tname=args.get("TypeName").and_then(clean_arg).unwrap_or_default();
-                        tracker.pending.entry(session.to_string()).or_default().push_back((role.clone(),tname));
-                        emit("working",&format!("Delegating to {role}"));
-                        continue
+        s.update(&desk, status, text);
+    };
+
+    match record["type"].as_str() {
+        Some("USER_INPUT") => emit("working", "Received a new request"),
+        Some("SYSTEM_MESSAGE") => {
+            if !is_lead {
+                emit("working", "Started subagent task");
+            }
+        }
+        Some("PLANNER_RESPONSE") => {
+            if let Some(calls) = record["tool_calls"].as_array().filter(|x| !x.is_empty()) {
+                for call in calls {
+                    let tool = call["name"].as_str().unwrap_or("");
+                    let args = &call["args"];
+                    if tool == "invoke_subagent" {
+                        let role = args
+                            .get("Role")
+                            .and_then(clean_arg)
+                            .unwrap_or_else(|| "Subagent".to_string());
+                        let tname = args
+                            .get("TypeName")
+                            .and_then(clean_arg)
+                            .unwrap_or_default();
+                        tracker
+                            .pending
+                            .entry(session.to_string())
+                            .or_default()
+                            .push_back((role.clone(), tname));
+                        emit("working", &format!("Delegating to {role}"));
+                        continue;
                     }
-                    if tool=="update_focus"{
-                        if let Some(focus)=args.get("focus").and_then(clean_arg){
-                            emit("working",&focus);
-                            continue
+                    if tool == "update_focus"
+                        && let Some(focus) = args.get("focus").and_then(clean_arg)
+                    {
+                        emit("working", &focus);
+                        continue;
+                    }
+                    if tool == "update_steps"
+                        && let Some(title) = active_step_title(args)
+                    {
+                        emit("working", &format!("Step: {title}"));
+                        continue;
+                    }
+                    if tool == "send_message" {
+                        emit(
+                            "working",
+                            if is_lead {
+                                "Messaging a club member"
+                            } else {
+                                "Reporting back to lead"
+                            },
+                        );
+                        continue;
+                    }
+                    let has = |terms: &[&str]| terms.iter().any(|t| tool.contains(t));
+                    if has(&["ask", "permission"]) {
+                        emit("blocked", "Waiting for input");
+                        continue;
+                    }
+                    if has(&["command", "terminal", "shell"]) {
+                        if let Some(summary) = args.get("toolSummary").and_then(clean_arg) {
+                            emit("working", &format!("Terminal: {summary}"));
+                        } else {
+                            emit("working", "Using the terminal");
                         }
+                        continue;
                     }
-                    if tool=="update_steps"{
-                        if let Some(title)=active_step_title(args){
-                            emit("working",&format!("Step: {title}"));
-                            continue
-                        }
-                    }
-                    if tool=="send_message"{
-                        emit("working",if desk=="antigravity"{"Messaging a subagent"}else{"Reporting back to parent"});
-                        continue
-                    }
-                    let has=|terms:&[&str]|terms.iter().any(|t|tool.contains(t));
-                    if has(&["ask","permission"]){emit("blocked","Waiting for input");continue}
-                    if has(&["command","terminal","shell"]){
-                        if let Some(summary)=args.get("toolSummary").and_then(clean_arg){
-                            emit("working",&format!("Terminal: {summary}"));
-                        }else{emit("working","Using the terminal")}
-                        continue
-                    }
-                    let msg=if has(&["edit","write","replace","patch"]){"Editing a file"}
-                    else if has(&["web","browser"]){"Browsing the web"}
-                    else if has(&["read","view","list"]){"Reading project context"}
-                    else if has(&["grep","search","find"]){"Searching the project"}
-                    else{"Calling a tool"};
-                    emit("working",msg)
+                    let msg = if has(&["edit", "write", "replace", "patch"]) {
+                        "Editing a file"
+                    } else if has(&["web", "browser"]) {
+                        "Browsing the web"
+                    } else if has(&["read", "view", "list"]) {
+                        "Reading project context"
+                    } else if has(&["grep", "search", "find"]) {
+                        "Searching the project"
+                    } else {
+                        "Calling a tool"
+                    };
+                    emit("working", msg);
                 }
-            }else if record["content"].is_string(){
-                if desk=="antigravity"{emit("idle","Response recorded")}
-                else{emit("done","Task completed")}
-            }
-        }
-        Some("GENERIC")=>{
-            if let Some(content)=record["content"].as_str(){
-                if content.contains("Created the following subagent:"){
-                    if let Some(child_id)=extract_conversation_id(content){
-                        let (role,tname)=tracker.pending.get_mut(session)
-                            .and_then(|q|q.pop_front())
-                            .unwrap_or_else(||("Subagent".to_string(),String::new()));
-                        let child_desk=pick_desk(state,&role,&tname);
-                        tracker.desks.insert(child_id,(child_desk,Some(role.clone())));
-                        let mut s=state.lock().unwrap();
-                        set_label(&mut s,child_desk,Some(&role));
-                        update(&mut s,child_desk,"working",&format!("Assigned: {role}"));
-                    }
+            } else if record["content"].is_string() {
+                if is_lead {
+                    emit("idle", "Response recorded");
+                } else {
+                    emit("done", "Task completed");
                 }
             }
-            if let Some(code)=record["exit_code"].as_i64(){
-                emit("working",&format!("Command exited with code {code}"))
+        }
+        Some("GENERIC") => {
+            if let Some(content) = record["content"].as_str()
+                && content.contains("Created the following subagent:")
+                && let Some(child_id) = extract_conversation_id(content)
+            {
+                let (role, tname) = tracker
+                    .pending
+                    .get_mut(session)
+                    .and_then(|q| q.pop_front())
+                    .unwrap_or_else(|| ("Subagent".to_string(), String::new()));
+                let child_desk = pick_desk(state, &role, &tname);
+                tracker
+                    .desks
+                    .insert(child_id, (child_desk.clone(), Some(role.clone())));
+                let mut s = state.lock().unwrap();
+                s.set_label(&child_desk, Some(&role));
+                s.update(&child_desk, "working", &format!("Assigned: {role}"));
+            }
+            if let Some(code) = record["exit_code"].as_i64() {
+                emit("working", &format!("Command exited with code {code}"));
             }
         }
-        _=>if let Some(code)=record["exit_code"].as_i64(){
-            emit("working",&format!("Command exited with code {code}"))
+        _ => {
+            if let Some(code) = record["exit_code"].as_i64() {
+                emit("working", &format!("Command exited with code {code}"));
+            }
         }
     }
 }
+
 #[derive(Default)]
-struct Cursor{offset:u64,pending:Vec<u8>,skip:bool}
-impl Cursor{
-    fn consume(&mut self,buf:&[u8],state:&State,tracker:&mut Tracker,session:&str){
-        for part in buf.split_inclusive(|b|*b==b'\n'){
-            if self.pending.len()+part.len()>2_000_000{self.skip=true}
-            if !self.skip{self.pending.extend_from_slice(part)}
-            if part.ends_with(b"\n"){
-                if !self.skip{
-                    if let Ok(v)=serde_json::from_slice::<Value>(&self.pending){activity(state,tracker,session,&v)}
+struct Cursor {
+    offset: u64,
+    pending: Vec<u8>,
+    skip: bool,
+}
+
+impl Cursor {
+    fn consume(&mut self, buf: &[u8], state: &State, tracker: &mut Tracker, session: &str) {
+        for part in buf.split_inclusive(|b| *b == b'\n') {
+            if self.pending.len() + part.len() > 2_000_000 {
+                self.skip = true;
+            }
+            if !self.skip {
+                self.pending.extend_from_slice(part);
+            }
+            if part.ends_with(b"\n") {
+                if !self.skip
+                    && let Ok(v) = serde_json::from_slice::<Value>(&self.pending)
+                {
+                    activity(state, tracker, session, &v);
                 }
-                self.pending.clear();self.skip=false;
+                self.pending.clear();
+                self.skip = false;
             }
         }
-        self.offset+=buf.len() as u64
+        self.offset += buf.len() as u64;
     }
 }
-fn watch(state:State){
-    let home=PathBuf::from(env::var_os("USERPROFILE").or_else(||env::var_os("HOME")).unwrap_or_default());
-    let plugin=plugin_path();
-    let roots=match env::var_os("NIGHTSHIFT_BRAIN"){
-        Some(path)=>vec![PathBuf::from(path)],
-        None=>vec![home.join(".gemini/antigravity/brain"),home.join(".gemini/antigravity-ide/brain")]
+
+fn watch(state: State) {
+    let home = home_dir();
+    let roots = match env::var_os("NIGHTSHIFT_BRAIN") {
+        Some(path) => vec![PathBuf::from(path)],
+        None => vec![
+            home.join(".gemini/antigravity/brain"),
+            home.join(".gemini/antigravity-ide/brain"),
+        ],
     };
-    let started=SystemTime::now();
-    let mut offsets=HashMap::new();
-    let mut tracker=Tracker::default();
-    loop{
-        let mut count=0;
+    let started = SystemTime::now();
+    let mut offsets: HashMap<PathBuf, Cursor> = HashMap::new();
+    let mut tracker = Tracker::default();
+    let mut last_club_mod = fs::metadata(club_path()).and_then(|m| m.modified()).ok();
+
+    loop {
+        // Reload club.md if edited externally on disk
+        let cur_club_mod = fs::metadata(club_path()).and_then(|m| m.modified()).ok();
+        if cur_club_mod != last_club_mod {
+            last_club_mod = cur_club_mod;
+            if let Ok(md) = fs::read_to_string(club_path()) {
+                let roster = parse_club_md(&md);
+                state.lock().unwrap().apply_roster(roster);
+            }
+        }
+
+        // Clear opted-in sessions if user clicked Disconnect sessions
+        let cur_gen = state.lock().unwrap().generation;
+        if cur_gen != tracker.generation {
+            tracker.generation = cur_gen;
+            tracker.opted_in.clear();
+            tracker.desks.clear();
+            tracker.pending.clear();
+        }
+
+        let mut count = 0;
         for root in &roots {
-            let Ok(dirs)=fs::read_dir(root) else{continue};
-            for dir in dirs.flatten(){
-                if !dir.file_type().is_ok_and(|t|t.is_dir()){continue}
-                let session=dir.file_name().to_string_lossy().to_string();
-                let path=dir.path().join(".system_generated/logs/transcript.jsonl");
-                let Ok(meta)=fs::metadata(&path) else{continue};
-                count+=1;
-                let pos=offsets.entry(path.clone()).or_insert_with(|| Cursor{
-                    offset:if meta.modified().is_ok_and(|m|m>=started){0}else{meta.len()},..Default::default()
+            let Ok(dirs) = fs::read_dir(root) else {
+                continue;
+            };
+            for dir in dirs.flatten() {
+                if !dir.file_type().is_ok_and(|t| t.is_dir()) {
+                    continue;
+                }
+                let session = dir.file_name().to_string_lossy().to_string();
+                let path = dir.path().join(".system_generated/logs/transcript.jsonl");
+                let Ok(meta) = fs::metadata(&path) else {
+                    continue;
+                };
+                count += 1;
+                let pos = offsets.entry(path.clone()).or_insert_with(|| Cursor {
+                    offset: if meta.modified().is_ok_and(|m| m >= started) {
+                        0
+                    } else {
+                        meta.len()
+                    },
+                    ..Default::default()
                 });
-                if pos.offset>meta.len(){*pos=Cursor::default()}
-                if meta.len()<=pos.offset{continue}
-                let Ok(mut file)=fs::File::open(path) else{continue};
-                if file.seek(SeekFrom::Start(pos.offset)).is_err(){continue}
-                let mut buf=[0;65536];
-                while pos.offset<meta.len(){
-                    match file.read(&mut buf){
-                        Ok(0)|Err(_)=>break,
-                        Ok(n)=>pos.consume(&buf[..n],&state,&mut tracker,&session)
+                if pos.offset > meta.len() {
+                    *pos = Cursor::default();
+                }
+                if meta.len() <= pos.offset {
+                    continue;
+                }
+                let Ok(mut file) = fs::File::open(path) else {
+                    continue;
+                };
+                if file.seek(SeekFrom::Start(pos.offset)).is_err() {
+                    continue;
+                }
+                let mut buf = [0; 65536];
+                while pos.offset < meta.len() {
+                    match file.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => pos.consume(&buf[..n], &state, &mut tracker, &session),
                     }
                 }
             }
         }
+
         {
-            let mut s=state.lock().unwrap();
-            s["connections"]=json!({"folders":count,"plugin":plugin.is_file()});
-            for id in ROLES{
-                let a=&s["office"][id];
-                if a["status"]=="working"&&now().saturating_sub(a["events"][0]["time"].as_u64().unwrap_or_default())>90000{
-                    update(&mut s,id,"idle","No recent signal");
-                    if id!="antigravity"&&id!="opencode"{set_label(&mut s,id,None)}
+            let mut s = state.lock().unwrap();
+            s.folders = count;
+            s.opted_in = tracker.opted_in.len();
+            let lead = s.lead_id();
+            let ids: Vec<String> = s.roster.iter().map(|d| d.id.clone()).collect();
+            for id in ids {
+                let stale = s
+                    .office
+                    .get(&id)
+                    .is_some_and(|a| {
+                        a["status"] == "working"
+                            && now().saturating_sub(
+                                a["events"][0]["time"].as_u64().unwrap_or_default(),
+                            ) > 90000
+                    });
+                if stale {
+                    s.update(&id, "idle", "No recent signal");
+                    if id != lead {
+                        s.set_label(&id, None);
+                    }
                 }
             }
         }
-        thread::sleep(Duration::from_millis(1400))
+        thread::sleep(Duration::from_millis(1400));
     }
 }
-fn header<'a>(req:&'a Request,key:&'static str)->&'a str{
-    req.headers().iter().find(|h|h.field.equiv(key)).map(|h|h.value.as_str()).unwrap_or("")
+
+fn header<'a>(req: &'a Request, key: &'static str) -> &'a str {
+    req.headers()
+        .iter()
+        .find(|h| h.field.equiv(key))
+        .map(|h| h.value.as_str())
+        .unwrap_or("")
 }
-fn respond(mut r:Request,state:&State,port:u16){
-    let host=header(&r,"Host");
-    let origin=header(&r,"Origin");
-    if (host!=format!("127.0.0.1:{port}")&&host!=format!("localhost:{port}"))||(!origin.is_empty()&&origin!=format!("http://{host}")){
-        let _=r.respond(Response::empty(403));return
+
+fn respond_json(r: Request, code: u16, body: Value) {
+    let _ = r.respond(
+        Response::from_data(body.to_string().into_bytes())
+            .with_status_code(code)
+            .with_header(Header::from_bytes("Content-Type", "application/json").unwrap())
+            .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap()),
+    );
+}
+
+fn read_json_body(r: &mut Request, limit: usize) -> Result<Value, u16> {
+    if header(r, "Content-Type").split(';').next() != Some("application/json") {
+        return Err(415);
     }
-    let path=r.url().split('?').next().unwrap_or("/");
-    if matches!(path,"/api/connect"|"/api/disconnect")&&r.method()==&Method::Post{
-        let target=plugin_path();
-        let install=path=="/api/connect";
-        let result:Result<(),std::io::Error>=if install{
-            match target.parent(){Some(p)=>fs::create_dir_all(p),None=>Ok(())}
-                .and_then(|()|fs::write(&target,CONNECTOR))
-        }else{
-            match fs::remove_file(&target){Ok(())=>Ok(()),Err(e)if e.kind()==std::io::ErrorKind::NotFound=>Ok(()),Err(e)=>Err(e)}
+    let mut raw = vec![];
+    if r.as_reader().take((limit + 1) as u64).read_to_end(&mut raw).is_err() || raw.len() > limit {
+        return Err(413);
+    }
+    Ok(serde_json::from_slice(&raw).unwrap_or_default())
+}
+
+fn respond(mut r: Request, state: &State, port: u16) {
+    let host = header(&r, "Host");
+    let origin = header(&r, "Origin");
+    if (host != format!("127.0.0.1:{port}") && host != format!("localhost:{port}"))
+        || (!origin.is_empty() && origin != format!("http://{host}"))
+    {
+        let _ = r.respond(Response::empty(403));
+        return;
+    }
+
+    let path = r.url().split('?').next().unwrap_or("/");
+
+    if matches!(path, "/api/connect" | "/api/disconnect") && r.method() == &Method::Post {
+        let target = plugin_path();
+        let install = path == "/api/connect";
+        let result: Result<(), std::io::Error> = if install {
+            match target.parent() {
+                Some(p) => fs::create_dir_all(p),
+                None => Ok(()),
+            }
+            .and_then(|()| fs::write(&target, CONNECTOR))
+        } else {
+            match fs::remove_file(&target) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(e),
+            }
         };
-        let (code,body)=match result{
-            Ok(())=>(200,json!({"ok":true,"installed":install,"path":target.to_string_lossy()})),
-            Err(e)=>(500,json!({"ok":false,"error":e.to_string()})),
+        let (code, body) = match result {
+            Ok(()) => (
+                200,
+                json!({"ok": true, "installed": install, "path": target.to_string_lossy()}),
+            ),
+            Err(e) => (500, json!({"ok": false, "error": e.to_string()})),
         };
-        let _=r.respond(Response::from_data(body.to_string().into_bytes()).with_status_code(code).with_header(Header::from_bytes("Content-Type","application/json").unwrap()));
-        return
+        respond_json(r, code, body);
+        return;
     }
-    let (bytes,mime)=if path=="/api/status"&&r.method()==&Method::Post{
-        if header(&r,"Content-Type").split(';').next()!=Some("application/json"){let _=r.respond(Response::empty(415));return}
-        let mut raw=vec![];
-        if r.as_reader().take(8193).read_to_end(&mut raw).is_err()||raw.len()>8192{let _=r.respond(Response::empty(413));return}
-        let data:Value=serde_json::from_slice(&raw).unwrap_or_default();
-        let id=data["agent"].as_str().or_else(||ROLES.into_iter().find(|k|data[*k].is_string())).unwrap_or("");
-        let status=data["status"].as_str().or_else(||data[id].as_str()).unwrap_or("");
-        if !ROLES.contains(&id)||!["working","idle","blocked","done"].contains(&status){let _=r.respond(Response::empty(400));return}
-        update(&mut state.lock().unwrap(),id,status,data["message"].as_str().or_else(||data["workflow"].as_str()).unwrap_or(status));
-        let _=r.respond(Response::empty(204));return
-    }else if r.method()!=&Method::Get{let _=r.respond(Response::empty(405));return}
-    else if path=="/api/status"{(state.lock().unwrap().to_string().into_bytes(),"application/json")}
-    else if let Some(b)=asset(if path=="/"{"/index.html"}else{path}){
-        let mime=match path.rsplit('.').next(){Some("css")=>"text/css",Some("js")=>"text/javascript",Some("png")=>"image/png",_=>"text/html; charset=utf-8"};
-        (b.to_vec(),mime)
-    }else{let _=r.respond(Response::empty(404));return};
-    let _=r.respond(Response::from_data(bytes).with_header(Header::from_bytes("Content-Type",mime).unwrap()).with_header(Header::from_bytes("Cache-Control","no-store").unwrap()));
+
+    if path == "/api/session/connect" && r.method() == &Method::Post {
+        let data = read_json_body(&mut r, 4096).unwrap_or_default();
+        let harness = data["harness"].as_str().unwrap_or("harness");
+        let mut s = state.lock().unwrap();
+        if harness.eq_ignore_ascii_case("opencode") {
+            s.opencode_active = true;
+        }
+        let lead = s.lead_id();
+        s.update(&lead, "working", &format!("Connected ({harness}) via /nightshift"));
+        respond_json(r, 200, json!({"ok": true, "desk": lead}));
+        return;
+    }
+
+    if path == "/api/session/disconnect" && r.method() == &Method::Post {
+        let mut s = state.lock().unwrap();
+        s.opencode_active = false;
+        s.generation = s.generation.wrapping_add(1);
+        let ids: Vec<String> = s.roster.iter().map(|d| d.id.clone()).collect();
+        for id in ids {
+            s.set_label(&id, None);
+            s.update(&id, "idle", "Session disconnected");
+        }
+        respond_json(r, 200, json!({"ok": true}));
+        return;
+    }
+
+    if path == "/api/harness/opencode" && r.method() == &Method::Post {
+        let data = match read_json_body(&mut r, 8192) {
+            Ok(v) => v,
+            Err(code) => {
+                let _ = r.respond(Response::empty(code));
+                return;
+            }
+        };
+        let status = data["status"].as_str().unwrap_or("");
+        if !["working", "idle", "blocked", "done"].contains(&status) {
+            let _ = r.respond(Response::empty(400));
+            return;
+        }
+        let mut s = state.lock().unwrap();
+        if s.opencode_active {
+            let lead = s.lead_id();
+            let msg = data["message"].as_str().unwrap_or(status);
+            s.update(&lead, status, msg);
+        }
+        let _ = r.respond(Response::empty(204));
+        return;
+    }
+
+    if path == "/api/club" && r.method() == &Method::Get {
+        let md = load_or_create_club_md();
+        let ag_path = antigravity_skill_path();
+        let oc_path = opencode_command_path();
+        let roster: Vec<Value> = state
+            .lock()
+            .unwrap()
+            .roster
+            .iter()
+            .map(DeskSpec::to_json)
+            .collect();
+        respond_json(
+            r,
+            200,
+            json!({
+                "path": club_path().to_string_lossy(),
+                "markdown": md,
+                "default_markdown": DEFAULT_CLUB_MD,
+                "roster": roster,
+                "skills": {
+                    "antigravity_path": ag_path.to_string_lossy(),
+                    "antigravity_ok": ag_path.is_file(),
+                    "opencode_path": oc_path.to_string_lossy(),
+                    "opencode_ok": oc_path.is_file(),
+                }
+            }),
+        );
+        return;
+    }
+
+    if path == "/api/club" && r.method() == &Method::Post {
+        let data = match read_json_body(&mut r, 131_072) {
+            Ok(v) => v,
+            Err(code) => {
+                let _ = r.respond(Response::empty(code));
+                return;
+            }
+        };
+        let Some(md) = data["markdown"].as_str() else {
+            let _ = r.respond(Response::empty(400));
+            return;
+        };
+        let path = club_path();
+        if let Some(parent) = path.parent()
+            && let Err(e) = fs::create_dir_all(parent)
+        {
+            respond_json(r, 500, json!({"ok": false, "error": e.to_string()}));
+            return;
+        }
+        if let Err(e) = fs::write(&path, md) {
+            respond_json(r, 500, json!({"ok": false, "error": e.to_string()}));
+            return;
+        }
+        let roster = parse_club_md(md);
+        state.lock().unwrap().apply_roster(roster.clone());
+        let synced = if data["sync"].as_bool().unwrap_or(true) {
+            Some(sync_skills(md))
+        } else {
+            None
+        };
+        respond_json(
+            r,
+            200,
+            json!({
+                "ok": true,
+                "path": path.to_string_lossy(),
+                "roster": roster.iter().map(DeskSpec::to_json).collect::<Vec<_>>(),
+                "synced": synced,
+            }),
+        );
+        return;
+    }
+
+    if path == "/api/club/sync" && r.method() == &Method::Post {
+        let md = load_or_create_club_md();
+        let synced = sync_skills(&md);
+        let code = if synced["ok"].as_bool().unwrap_or(false) {
+            200
+        } else {
+            500
+        };
+        respond_json(r, code, synced);
+        return;
+    }
+
+    let (bytes, mime) = if path == "/api/status" && r.method() == &Method::Post {
+        let data = match read_json_body(&mut r, 8192) {
+            Ok(v) => v,
+            Err(code) => {
+                let _ = r.respond(Response::empty(code));
+                return;
+            }
+        };
+        let mut s = state.lock().unwrap();
+        let id = data["agent"]
+            .as_str()
+            .map(str::to_string)
+            .or_else(|| {
+                s.roster
+                    .iter()
+                    .find(|d| data[&d.id].is_string())
+                    .map(|d| d.id.clone())
+            })
+            .unwrap_or_default();
+        let status = data["status"]
+            .as_str()
+            .or_else(|| data[&id].as_str())
+            .unwrap_or("");
+        if !s.office.contains_key(&id) || !["working", "idle", "blocked", "done"].contains(&status)
+        {
+            let _ = r.respond(Response::empty(400));
+            return;
+        }
+        let msg = data["message"]
+            .as_str()
+            .or_else(|| data["workflow"].as_str())
+            .unwrap_or(status);
+        s.update(&id, status, msg);
+        let _ = r.respond(Response::empty(204));
+        return;
+    } else if r.method() != &Method::Get {
+        let _ = r.respond(Response::empty(405));
+        return;
+    } else if path == "/api/status" {
+        (
+            state.lock().unwrap().snapshot().to_string().into_bytes(),
+            "application/json",
+        )
+    } else if let Some(b) = asset(if path == "/" { "/index.html" } else { path }) {
+        let mime = match path.rsplit('.').next() {
+            Some("css") => "text/css",
+            Some("js") => "text/javascript",
+            Some("png") => "image/png",
+            _ => "text/html; charset=utf-8",
+        };
+        (b.to_vec(), mime)
+    } else {
+        let _ = r.respond(Response::empty(404));
+        return;
+    };
+
+    let _ = r.respond(
+        Response::from_data(bytes)
+            .with_header(Header::from_bytes("Content-Type", mime).unwrap())
+            .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap()),
+    );
 }
-fn find_app_browser()->Option<PathBuf>{
-    let mut candidates=Vec::new();
-    for var in ["ProgramFiles(x86)","ProgramFiles"]{
-        if let Some(base)=env::var_os(var){
-            let base=PathBuf::from(base);
+
+fn find_app_browser() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    for var in ["ProgramFiles(x86)", "ProgramFiles"] {
+        if let Some(base) = env::var_os(var) {
+            let base = PathBuf::from(base);
             candidates.push(base.join("Microsoft/Edge/Application/msedge.exe"));
             candidates.push(base.join("Google/Chrome/Application/chrome.exe"));
         }
     }
-    if let Some(local)=env::var_os("LOCALAPPDATA"){
-        let base=PathBuf::from(local);
+    if let Some(local) = env::var_os("LOCALAPPDATA") {
+        let base = PathBuf::from(local);
         candidates.push(base.join("Microsoft/Edge/Application/msedge.exe"));
         candidates.push(base.join("Google/Chrome/Application/chrome.exe"));
     }
-    candidates.into_iter().find(|p|p.is_file())
+    candidates.into_iter().find(|p| p.is_file())
 }
-fn server_ready(port:u16)->bool{
-    use std::net::{SocketAddr,TcpStream};
-    for _ in 0..50{
-        let addr=SocketAddr::from(([127,0,0,1],port));
-        if TcpStream::connect_timeout(&addr,Duration::from_millis(200)).is_ok(){return true}
+
+fn server_ready(port: u16) -> bool {
+    use std::net::{SocketAddr, TcpStream};
+    for _ in 0..50 {
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        if TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok() {
+            return true;
+        }
         thread::sleep(Duration::from_millis(100));
     }
     false
 }
-fn app_window_exists()->bool{
-    if cfg!(not(windows)){return false}
+
+fn app_window_exists() -> bool {
+    if cfg!(not(windows)) {
+        return false;
+    }
     #[cfg(windows)]
     {
         use std::ffi::c_void;
-        type HWND=*mut c_void;
-        type WNDENUMPROC=unsafe extern "system" fn(HWND,isize)->i32;
-        #[link(name="user32")]
-        unsafe extern "system"{
-            fn EnumWindows(cb:WNDENUMPROC,lparam:isize)->i32;
-            fn IsWindowVisible(hwnd:HWND)->i32;
-            fn GetWindowTextLengthW(hwnd:HWND)->i32;
-            fn GetWindowTextW(hwnd:HWND,buf:*mut u16,max:i32)->i32;
-            fn GetClassNameW(hwnd:HWND,buf:*mut u16,max:i32)->i32;
+        type HWND = *mut c_void;
+        type WNDENUMPROC = unsafe extern "system" fn(HWND, isize) -> i32;
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn EnumWindows(cb: WNDENUMPROC, lparam: isize) -> i32;
+            fn IsWindowVisible(hwnd: HWND) -> i32;
+            fn GetWindowTextLengthW(hwnd: HWND) -> i32;
+            fn GetWindowTextW(hwnd: HWND, buf: *mut u16, max: i32) -> i32;
+            fn GetClassNameW(hwnd: HWND, buf: *mut u16, max: i32) -> i32;
         }
-        unsafe extern "system" fn check(hwnd:HWND,lparam:isize)->i32{
-            unsafe{
-                if IsWindowVisible(hwnd)==0{return 1}
-                let len=GetWindowTextLengthW(hwnd);
-                if len<=0{return 1}
-                let mut buf=vec![0u16;(len+1) as usize];
-                if GetWindowTextW(hwnd,buf.as_mut_ptr(),buf.len() as i32)<=0{return 1}
-                let title=String::from_utf16_lossy(&buf[..len as usize]);
-                // Only Edge/Chrome windows count: other windows (Explorer
-                // folders, terminals, OpenCode) may also mention Nightshift.
-                let mut cls=[0u16;64];
-                let clen=GetClassNameW(hwnd,cls.as_mut_ptr(),cls.len() as i32);
-                let class=if clen>0{String::from_utf16_lossy(&cls[..clen as usize])}else{String::new()};
-                if class=="Chrome_WidgetWin_1"&&title.contains("Nightshift"){*(lparam as *mut bool)=true;return 0}
+        unsafe extern "system" fn check(hwnd: HWND, lparam: isize) -> i32 {
+            unsafe {
+                if IsWindowVisible(hwnd) == 0 {
+                    return 1;
+                }
+                let len = GetWindowTextLengthW(hwnd);
+                if len <= 0 {
+                    return 1;
+                }
+                let mut buf = vec![0u16; (len + 1) as usize];
+                if GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) <= 0 {
+                    return 1;
+                }
+                let title = String::from_utf16_lossy(&buf[..len as usize]);
+                let mut cls = [0u16; 64];
+                let clen = GetClassNameW(hwnd, cls.as_mut_ptr(), cls.len() as i32);
+                let class = if clen > 0 {
+                    String::from_utf16_lossy(&cls[..clen as usize])
+                } else {
+                    String::new()
+                };
+                if class == "Chrome_WidgetWin_1" && title.contains("Nightshift") {
+                    *(lparam as *mut bool) = true;
+                    return 0;
+                }
                 1
             }
         }
-        let mut found=false;
-        unsafe{EnumWindows(check,&mut found as *mut bool as isize)};
-        return found
+        let mut found = false;
+        unsafe { EnumWindows(check, &mut found as *mut bool as isize) };
+        return found;
     }
     #[allow(unreachable_code)]
     false
 }
-fn wait_for_window_close(child:Option<&mut Child>){
-    // Edge may hand off to an existing process: the launcher can exit while
-    // the app window lives on in another process. Keep the server up while
-    // the Nightshift window exists; only quit once it has been seen and gone.
-    // With no child (default-browser fallback) the child is never done, so
-    // disappearance of a seen window is still detected the same way.
-    let mut child=child;
-    let mut seen=false;
-    let mut missing=0;
-    let mut waited=0;
-    loop{
+
+fn wait_for_window_close(child: Option<&mut Child>) {
+    let mut child = child;
+    let mut seen = false;
+    let mut missing = 0;
+    let mut waited = 0;
+    loop {
         thread::sleep(Duration::from_millis(500));
-        let child_done=child.as_deref_mut().is_some_and(|c|matches!(c.try_wait(),Ok(Some(_))));
-        if app_window_exists(){seen=true;missing=0;waited=0}
-        else if seen{missing+=1;if missing>=3{break}}
-        else if child_done{waited+=1;if waited>=20{break}}
+        let child_done = child
+            .as_deref_mut()
+            .is_some_and(|c| matches!(c.try_wait(), Ok(Some(_))));
+        if app_window_exists() {
+            seen = true;
+            missing = 0;
+            waited = 0;
+        } else if seen {
+            missing += 1;
+            if missing >= 3 {
+                break;
+            }
+        } else if child_done {
+            waited += 1;
+            if waited >= 20 {
+                break;
+            }
+        }
     }
 }
-fn open_app_window(url:&str)->Option<Child>{
-    let exe=find_app_browser()?;
-    let profile=env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(||env::temp_dir()).join("Nightshift/profile");
-    let _=fs::create_dir_all(&profile);
+
+fn open_app_window(url: &str) -> Option<Child> {
+    let exe = find_app_browser()?;
+    let profile = env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(env::temp_dir)
+        .join("Nightshift/profile");
+    let _ = fs::create_dir_all(&profile);
     Command::new(exe)
         .arg(format!("--app={url}"))
-        .arg(format!("--user-data-dir={}",profile.display()))
-        .args(["--no-first-run","--disable-features=Translate","--window-size=1280,800"])
-        .spawn().ok()
+        .arg(format!("--user-data-dir={}", profile.display()))
+        .args([
+            "--no-first-run",
+            "--disable-features=Translate",
+            "--window-size=1280,800",
+        ])
+        .spawn()
+        .ok()
 }
-fn main(){
-    let port=env::var("NIGHTSHIFT_PORT").ok().and_then(|v|v.parse().ok()).unwrap_or(5174);
-    let url=format!("http://127.0.0.1:{port}");
-    let args:Vec<String>=env::args().collect();
-    let headless=args.iter().any(|a|a=="--no-open"||a=="--server");
-    let server=match Server::http(("127.0.0.1",port)){
-        Ok(s)=>s,
-        Err(_)=>{ // Already running: just open a window on the live instance.
-            if !headless{server_ready(port);let _=open_app_window(&url);}
-            return
+
+fn main() {
+    let port = env::var("NIGHTSHIFT_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(5174);
+    let url = format!("http://127.0.0.1:{port}");
+    let args: Vec<String> = env::args().collect();
+    let headless = args.iter().any(|a| a == "--no-open" || a == "--server");
+    let server = match Server::http(("127.0.0.1", port)) {
+        Ok(s) => s,
+        Err(_) => {
+            if !headless {
+                server_ready(port);
+                let _ = open_app_window(&url);
+            }
+            return;
         }
     };
-    let server=Arc::new(server);
-    let mut data=json!({"office":{},"connections":{}});
-    for id in ROLES{data["office"][id]=json!({"events":[],"status":"idle"})}
-    let state=Arc::new(Mutex::new(data));
-    let watcher=state.clone();thread::spawn(move||watch(watcher));
-    for _ in 0..4{
-        let (srv,s)=(server.clone(),state.clone());
-        thread::spawn(move||for r in srv.incoming_requests(){respond(r,&s,port)});
+    let server = Arc::new(server);
+    let club_md = load_or_create_club_md();
+    let roster = parse_club_md(&club_md);
+    let state = Arc::new(Mutex::new(AppState::new(roster)));
+    let watcher = state.clone();
+    thread::spawn(move || watch(watcher));
+    for _ in 0..4 {
+        let (srv, s) = (server.clone(), state.clone());
+        thread::spawn(move || {
+            for r in srv.incoming_requests() {
+                respond(r, &s, port);
+            }
+        });
     }
-    if headless{
+    if headless {
         println!("Nightshift clubroom  {url}\nCtrl+C stops the server.");
-        loop{thread::park()}
-    }else{
-        // Start fully automatically for non-technical users: server is
-        // already listening above; only open the window once it answers,
-        // and keep serving until that window is closed.
+        loop {
+            thread::park();
+        }
+    } else {
         server_ready(port);
-        if let Some(mut child)=open_app_window(&url){
+        if let Some(mut child) = open_app_window(&url) {
             wait_for_window_close(Some(&mut child));
-        }else{
-            // Last resort (no Edge/Chrome): default browser window.
-            let _=Command::new("explorer.exe").arg(&url).spawn();
+        } else {
+            let _ = Command::new("explorer.exe").arg(&url).spawn();
             wait_for_window_close(None);
         }
     }
