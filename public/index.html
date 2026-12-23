@@ -50,20 +50,27 @@
 </article></dialog>
 
 <dialog id="board-dialog"><div class="bar"><h2>Club Message Board</h2><div class="bar-right"><div class="switch"><button id="btab-feed" class="on" type="button">Board</button><button id="btab-raw" type="button">progress.md</button></div><button id="board-close" aria-label="Close">×</button></div></div><article class="board-wrap">
-<div id="board-view">
-  <div id="board-filters" class="board-filters"></div>
-  <div id="board-feed" class="board-feed"></div>
-  <form id="board-form" class="board-form">
-    <select id="post-agent" aria-label="Member"></select>
-    <select id="post-status" aria-label="Status"><option value="note">Note</option><option value="working">Working</option><option value="done">Done</option><option value="blocked">Blocked</option></select>
-    <input id="post-body" type="text" placeholder="Post a progress update or comment to progress.md…" autocomplete="off">
-    <button type="submit" class="btn-primary">Post</button>
-  </form>
+<div id="board-view" class="board-layout">
+  <div class="thread-col">
+    <form id="thread-form" class="thread-form"><input id="new-thread" type="text" placeholder="New project thread…" autocomplete="off"><button type="submit" class="btn-ghost" title="Create thread">+</button></form>
+    <div id="thread-list" class="thread-list"></div>
+  </div>
+  <div class="feed-col">
+    <div class="thread-head"><b id="thread-title"># General</b><button id="set-active-thread" class="btn-ghost" type="button" hidden>Set active for agents</button><span id="active-thread-badge" class="meta">Active for new logs</span></div>
+    <div id="board-filters" class="board-filters"></div>
+    <div id="board-feed" class="board-feed"></div>
+    <form id="board-form" class="board-form">
+      <select id="post-agent" aria-label="Member"></select>
+      <select id="post-status" aria-label="Status"><option value="note">Note</option><option value="working">Working</option><option value="done">Done</option><option value="blocked">Blocked</option></select>
+      <input id="post-body" type="text" placeholder="Post a progress update or comment to this thread…" autocomplete="off">
+      <button type="submit" class="btn-primary">Post</button>
+    </form>
+  </div>
 </div>
 <div id="board-raw" hidden>
   <p class="club-path" id="board-path"></p>
   <textarea id="board-md" readonly spellcheck="false"></textarea>
-  <div class="club-actions"><button id="board-copy" class="btn-primary" type="button">Copy Markdown</button><button id="board-clear" class="btn-ghost" type="button">Clear log</button><span id="board-status"></span></div>
+  <div class="club-actions"><button id="board-copy" class="btn-primary" type="button">Copy Markdown</button><button id="board-clear" class="btn-ghost" type="button">Clear all logs</button><span id="board-status"></span></div>
 </div>
 </article></dialog>
 

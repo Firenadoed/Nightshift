@@ -56,14 +56,15 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         t.locator('#obj-connect').click()
         assert t.locator('#settings').evaluate('el=>el.open')
         t.locator('#close').click()
-        # Post a progress comment to Club Message Board and verify avatar/role + progress.md
-        rb=t.request.post('http://127.0.0.1:5176/api/board',data=dict(agent='rrl',status='done',body='Found 5 key RRL papers on RAG faithfulness.'))
+        # Post a progress comment to a named project thread and verify avatar/role + threads + progress.md
+        rb=t.request.post('http://127.0.0.1:5176/api/board',data=dict(agent='rrl',thread='RAG Paper',status='done',body='Found 5 key RRL papers on RAG faithfulness.'))
         assert rb.status==200
         t.locator('#obj-board').click()
         t.wait_for_function("document.querySelectorAll('#board-feed .post').length>=1")
+        assert '# RAG Paper' in t.locator('#thread-title').inner_text()
         assert 'RRL Searcher' in t.locator('#board-feed .post').first.inner_text()
         assert 'Found 5 key RRL papers' in t.locator('#board-feed .post').first.inner_text()
-        assert 'Found 5 key RRL papers' in prog.read_text(encoding='utf-8')
+        assert 'RAG Paper' in prog.read_text(encoding='utf-8')
         t.locator('#board-close').click()
         # Switch to Coding mode and back to Research mode
         t.locator('#mode-coding').click()

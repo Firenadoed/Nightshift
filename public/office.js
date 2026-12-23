@@ -389,7 +389,7 @@ for(const id of ['settings','club-dialog','agent-dialog','board-dialog']){
 }
 
 // Club Message Board (progress.md)
-let boardPosts=[],boardFilter='all',boardTab='feed',lastBoardCount=-1
+let boardPosts=[],boardThreads=[],activeThread='General',selectedThread='General',boardFilter='all',boardTab='feed',lastBoardCount=-1
 function populatePostAgents(){
   const sel=$('post-agent'),cur=sel.value
   sel.replaceChildren()
@@ -400,7 +400,28 @@ function populatePostAgents(){
   }
   if(cur&&[...sel.options].some(o=>o.value===cur))sel.value=cur
 }
+function renderThreads(){
+  const list=$('thread-list')
+  list.replaceChildren()
+  const addRow=(key,label,count,isActive)=>{
+    const b=document.createElement('button')
+    b.type='button';b.className='thread-item'+(selectedThread===key?' on':'')
+    b.innerHTML=`<span class="tname">${isActive?'<i></i>':''}${esc(label)}</span><span class="tcount">${count}</span>`
+    b.onclick=()=>{selectedThread=key;boardFilter='all';renderThreads();renderBoard()}
+    list.append(b)
+  }
+  addRow('__all__','All threads',boardPosts.length,false)
+  for(const t of boardThreads){
+    addRow(t.name,'# '+t.name,t.count,t.name===activeThread)
+  }
+}
 function renderBoard(){
+  const inThread=selectedThread==='__all__'?boardPosts:boardPosts.filter(p=>(p.thread||'General')===selectedThread)
+  $('thread-title').textContent=selectedThread==='__all__'?'All threads':'# '+selectedThread
+  const isAct=selectedThread!=='__all__'&&selectedThread===activeThread
+  $('active-thread-badge').hidden=!isAct
+  $('set-active-thread').hidden=selectedThread==='__all__'||isAct
+
   const filters=$('board-filters')
   filters.replaceChildren()
   const makeChip=(key,label,img)=>{
@@ -410,34 +431,41 @@ function renderBoard(){
     b.onclick=()=>{boardFilter=key;renderBoard()}
     filters.append(b)
   }
-  makeChip('all',`All (${boardPosts.length})`)
+  makeChip('all',`All (${inThread.length})`)
   const seen=new Map()
-  for(const p of boardPosts){if(!seen.has(p.agent))seen.set(p.agent,p)}
+  for(const p of inThread){if(!seen.has(p.agent))seen.set(p.agent,p)}
   for(const [id,p] of seen){makeChip(id,p.role,`avatar${p.desk_index%6}.png`)}
 
   const feed=$('board-feed')
   feed.replaceChildren()
-  const list=boardFilter==='all'?boardPosts:boardPosts.filter(p=>p.agent===boardFilter)
+  const list=boardFilter==='all'?inThread:inThread.filter(p=>p.agent===boardFilter)
   if(!list.length){
-    feed.innerHTML='<div class="post-empty">No progress comments yet. Invoke <b>/nightshift</b> or post a note below — everything is saved to <code>progress.md</code>.</div>'
+    feed.innerHTML='<div class="post-empty">No progress comments in this thread yet. Post a note below or run <b>/nightshift &lt;project&gt;</b> — everything is saved to <code>progress.md</code>.</div>'
     return
   }
   for(const p of list){
     const el=document.createElement('div')
     el.className='post'
-    el.innerHTML=`<div class="post-head">${avatar(p.desk_index)}<div class="post-author"><b>${esc(p.role)}</b><span class="meta">Desk ${pad(p.desk_index+1)} · ${esc(p.agent)}</span></div><div class="post-right"><span class="badge ${esc(p.status)}"><i></i>${esc(p.status)}</span><time>${format(p.time)}</time></div></div><div class="post-body"></div>`
+    const tbadge=selectedThread==='__all__'?` · #${esc(p.thread||'General')}`:''
+    el.innerHTML=`<div class="post-head">${avatar(p.desk_index)}<div class="post-author"><b>${esc(p.role)}</b><span class="meta">Desk ${pad(p.desk_index+1)} · ${esc(p.agent)}${tbadge}</span></div><div class="post-right"><span class="badge ${esc(p.status)}"><i></i>${esc(p.status)}</span><time>${format(p.time)}</time></div></div><div class="post-body"></div>`
     el.querySelector('.post-body').textContent=p.body
     feed.append(el)
   }
 }
-async function loadBoard(){
+async function loadBoard(keepSelection=false){
   try{
     const r=await fetch('/api/board')
     const j=await r.json()
     boardPosts=j.posts||[]
+    boardThreads=j.threads||[{name:'General',count:boardPosts.length}]
+    activeThread=j.active_thread||'General'
+    if(!keepSelection||(selectedThread!=='__all__'&&!boardThreads.some(t=>t.name===selectedThread))){
+      selectedThread=activeThread
+    }
     $('board-path').textContent=j.path||''
     $('board-md').value=j.markdown||''
     populatePostAgents()
+    renderThreads()
     renderBoard()
   }catch{}
 }
@@ -454,18 +482,35 @@ async function openBoard(){
   setBoardTab('feed')
   $('board-status').textContent=''
   $('board-dialog').showModal()
-  await loadBoard()
+  await loadBoard(false)
 }
 $('obj-board').onclick=openBoard
 $('hud-board').onclick=openBoard
+$('thread-form').onsubmit=async e=>{
+  e.preventDefault()
+  const inp=$('new-thread'),name=inp.value.trim()
+  if(!name)return
+  inp.disabled=true
+  try{
+    const r=await fetch('/api/board/thread',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread:name})})
+    const j=await r.json().catch(()=>({}))
+    if(r.ok&&j.ok){inp.value='';selectedThread=j.active_thread;await loadBoard(true)}
+  }finally{inp.disabled=false;inp.focus()}
+}
+$('set-active-thread').onclick=async()=>{
+  if(selectedThread==='__all__')return
+  const r=await fetch('/api/board/thread',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread:selectedThread})})
+  if(r.ok)await loadBoard(true)
+}
 $('board-form').onsubmit=async e=>{
   e.preventDefault()
   const input=$('post-body'),body=input.value.trim()
   if(!body)return
   input.disabled=true
   try{
-    const r=await fetch('/api/board',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent:$('post-agent').value,status:$('post-status').value,body})})
-    if(r.ok){input.value='';await loadBoard()}
+    const thread=selectedThread==='__all__'?activeThread:selectedThread
+    const r=await fetch('/api/board',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent:$('post-agent').value,status:$('post-status').value,thread,body})})
+    if(r.ok){input.value='';await loadBoard(true)}
   }finally{input.disabled=false;input.focus()}
 }
 $('board-copy').onclick=async()=>{
@@ -474,7 +519,7 @@ $('board-copy').onclick=async()=>{
 }
 $('board-clear').onclick=async()=>{
   const r=await fetch('/api/board/clear',{method:'POST'})
-  if(r.ok){$('board-status').textContent='Cleared progress.md.';await loadBoard()}
+  if(r.ok){$('board-status').textContent='Cleared progress.md.';await loadBoard(false)}
 }
 
 // Zoom & pan
@@ -654,7 +699,7 @@ async function sync(){
     if(text!==previous||!online){
       const old=data
       data=JSON.parse(text);previous=text;online=true;draw()
-      if($('board-dialog').open&&(data.board_count||0)!==lastBoardCount){lastBoardCount=data.board_count||0;loadBoard()}
+      if($('board-dialog').open&&(data.board_count||0)!==lastBoardCount){lastBoardCount=data.board_count||0;loadBoard(true)}
       if(typeof announce==='function')announce(old)
     }
   }catch{if(online){online=false;draw()}}

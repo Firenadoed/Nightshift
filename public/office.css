@@ -125,13 +125,29 @@ h4{font-size:10px;letter-spacing:1.35px;color:var(--dim);margin:18px 0 8px}p{fon
 .btn-ghost{border:1px solid #39374f;padding:7px 12px;font-size:12px;color:#ddd9f8}
 #club-status,#sync-action{font-size:12px;color:var(--green)}
 .job-line{font-size:12px;color:#c9c5e8;margin:4px 0 0}
-#board-dialog{width:min(720px,95vw)}
+#board-dialog{width:min(920px,95vw)}
 .board-wrap{display:flex;flex-direction:column;gap:12px;max-height:82vh}
+.board-layout{display:grid;grid-template-columns:220px minmax(0,1fr);gap:14px;min-height:420px}
+.board-layout[hidden]{display:none}
+.thread-col{display:flex;flex-direction:column;gap:8px;border-right:1px solid var(--line);padding-right:12px}
+.thread-form{display:flex;gap:6px}
+.thread-form input{flex:1;min-width:0;background:#1c1c2c;color:#f2f2fc;border:1px solid #32324a;border-radius:8px;padding:6px 8px;font:12px 'Segoe UI',system-ui,sans-serif}
+.thread-form input:focus{outline:2px solid var(--purple);border-color:transparent}
+.thread-form button{padding:5px 10px;font-size:14px;font-weight:700}
+.thread-list{display:flex;flex-direction:column;gap:4px;overflow:auto;max-height:54vh;scrollbar-width:thin;scrollbar-color:#404057 transparent}
+.thread-item{width:100%;justify-content:space-between;padding:8px 10px;border-radius:9px;font-size:12px;color:var(--dim);border:1px solid transparent;text-align:left}
+.thread-item:hover{background:#222235;color:#fff}
+.thread-item.on{background:#2a2645;border-color:#6b5cc2;color:#fff}
+.thread-item .tname{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.thread-item .tcount{background:#1b1a2d;color:#cfc9ec;padding:1px 6px;border-radius:10px;font-size:11px;flex-shrink:0}
+.feed-col{display:flex;flex-direction:column;min-width:0}
+.thread-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.thread-head b{font-size:14px;color:#f4f2ff}
 .board-filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
 .chip{padding:4px 10px;border-radius:20px;font-size:12px;border:1px solid var(--line);background:#141421;color:var(--dim);gap:6px}
 .chip.on{background:#2d2848;border-color:#6b5cc2;color:#fff}
 .chip img{width:18px;height:18px;border-radius:50%;image-rendering:pixelated;object-fit:contain}
-.board-feed{display:flex;flex-direction:column;gap:10px;min-height:240px;max-height:48vh;overflow:auto;padding-right:4px;scrollbar-width:thin;scrollbar-color:#404057 transparent}
+.board-feed{display:flex;flex-direction:column;gap:10px;min-height:240px;max-height:46vh;overflow:auto;padding-right:4px;scrollbar-width:thin;scrollbar-color:#404057 transparent}
 .post{background:#141421;border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
 .post-head{display:flex;align-items:center;gap:10px}
 .post-head .portrait{width:36px;height:36px;border-radius:9px}
@@ -148,7 +164,7 @@ h4{font-size:10px;letter-spacing:1.35px;color:var(--dim);margin:18px 0 8px}p{fon
 .board-form select:focus,.board-form input:focus{outline:2px solid var(--purple);border-color:transparent}
 #board-md{width:100%;min-height:360px;resize:vertical;background:#11111c;color:#ececf9;border:1px solid var(--line);border-radius:10px;padding:12px;font:12px/1.55 Consolas,'Cascadia Mono',monospace}
 #board-status{font-size:12px;color:var(--green)}
-@media(max-width:680px){#club-cards{grid-template-columns:1fr}.post-body{padding-left:0}}
+@media(max-width:720px){#club-cards{grid-template-columns:1fr}.board-layout{grid-template-columns:1fr}.thread-col{border-right:0;border-bottom:1px solid var(--line);padding-right:0;padding-bottom:10px}.thread-list{max-height:130px}.post-body{padding-left:0}}
 
 @media(max-width:600px){
   #viewport{padding:6px}

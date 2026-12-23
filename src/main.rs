@@ -51,7 +51,7 @@ As the **Club Lead** (`lead`), break complex research tasks into focused jobs an
 3. **In Antigravity:** Invoking `/nightshift` connects this session automatically; spawned subagents appear at their desks with no extra API calls needed.
 4. **In OpenCode:** First opt this session in by posting `{"harness":"opencode"}` to `POST http://127.0.0.1:5174/api/session/connect`, then post member updates to `POST http://127.0.0.1:5174/api/status`.
 5. **Post progress comments to the Club Message Board (`progress.md`):** Whenever a member finishes a job, finds key results, or hits a blocker, post a concise summary to `POST http://127.0.0.1:5174/api/board` with JSON:
-   `{"agent":"<id>","status":"done|working|blocked|note","body":"<what you did and found>"}`
+   `{"agent":"<id>","thread":"<project>","status":"done|working|blocked|note","body":"<what you did and found>"}`
 6. **Other harnesses:** Report desk updates via `POST http://127.0.0.1:5174/api/status` with JSON `{"agent":"<id>","status":"working|idle|blocked|done","message":"<short task>"}` when a member starts (`working`), gets stuck (`blocked`), or finishes (`done`).
 "#;
 
@@ -89,7 +89,7 @@ As the **Tech Lead** (`lead`), break multi-step engineering tasks into focused j
 3. **In Antigravity:** Invoking `/nightshift` connects this session automatically; spawned subagents appear at their desks with no extra API calls needed.
 4. **In OpenCode:** First opt this session in by posting `{"harness":"opencode"}` to `POST http://127.0.0.1:5174/api/session/connect`, then post member updates to `POST http://127.0.0.1:5174/api/status`.
 5. **Post progress comments to the Club Message Board (`progress.md`):** Whenever a member finishes a job, finds a bug, or completes a milestone, post a concise summary to `POST http://127.0.0.1:5174/api/board` with JSON:
-   `{"agent":"<id>","status":"done|working|blocked|note","body":"<what you changed or verified>"}`
+   `{"agent":"<id>","thread":"<project>","status":"done|working|blocked|note","body":"<what you changed or verified>"}`
 6. **Other harnesses:** Report desk updates via `POST http://127.0.0.1:5174/api/status` with JSON `{"agent":"<id>","status":"working|idle|blocked|done","message":"<short task>"}` when a member starts (`working`), gets stuck (`blocked`), or finishes (`done`).
 "#;
 
@@ -136,6 +136,7 @@ struct BoardPost {
     agent: String,
     role: String,
     status: String,
+    thread: String,
     body: String,
 }
 
@@ -148,8 +149,26 @@ impl BoardPost {
             "agent": self.agent,
             "role": self.role,
             "status": self.status,
+            "thread": self.thread,
             "body": self.body,
         })
+    }
+}
+
+fn clean_thread(raw: &str) -> String {
+    let s: String = raw
+        .replace([';', '\r', '\n'], " ")
+        .replace("-->", "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(48)
+        .collect();
+    if s.is_empty() {
+        "General".to_string()
+    } else {
+        s
     }
 }
 
@@ -158,6 +177,8 @@ struct AppState {
     roster: Vec<DeskSpec>,
     office: Map<String, Value>,
     board: Vec<BoardPost>,
+    threads: Vec<String>,
+    active_thread: String,
     next_post_id: u64,
     opencode_active: bool,
     folders: usize,
@@ -172,17 +193,56 @@ impl AppState {
             office.insert(d.id.clone(), json!({"events": [], "status": "idle"}));
         }
         let next_post_id = board.iter().map(|p| p.id).max().unwrap_or(0) + 1;
+        let mut threads = vec!["General".to_string()];
+        for p in &board {
+            if !threads.contains(&p.thread) {
+                threads.push(p.thread.clone());
+            }
+        }
+        let active_thread = board
+            .first()
+            .map(|p| p.thread.clone())
+            .unwrap_or_else(|| "General".to_string());
         Self {
             club_mode,
             roster,
             office,
             board,
+            threads,
+            active_thread,
             next_post_id,
             opencode_active: false,
             folders: 0,
             opted_in: 0,
             generation: 0,
         }
+    }
+
+    fn set_active_thread(&mut self, raw: &str) -> String {
+        let name = clean_thread(raw);
+        if !self.threads.contains(&name) {
+            self.threads.push(name.clone());
+        }
+        self.active_thread = name.clone();
+        name
+    }
+
+    fn thread_summaries(&self) -> Vec<Value> {
+        let mut out = Vec::new();
+        for name in &self.threads {
+            let mut count = 0usize;
+            let mut latest = 0u64;
+            for p in &self.board {
+                if &p.thread == name {
+                    count += 1;
+                    if p.time > latest {
+                        latest = p.time;
+                    }
+                }
+            }
+            out.push(json!({"name": name, "count": count, "latest": latest}));
+        }
+        out
     }
 
     fn desk_index_of(&self, id: &str) -> usize {
@@ -213,6 +273,7 @@ impl AppState {
         agent: &str,
         role_override: Option<&str>,
         status: &str,
+        thread_override: Option<&str>,
         body: &str,
     ) -> BoardPost {
         let clean_body: String = body.trim().chars().take(2000).collect();
@@ -222,6 +283,10 @@ impl AppState {
             .filter(|s| !s.is_empty())
             .map(|s| s.chars().take(60).collect())
             .unwrap_or_else(|| self.role_name_for(agent));
+        let thread = match thread_override.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(t) => self.set_active_thread(t),
+            None => self.active_thread.clone(),
+        };
         let post = BoardPost {
             id: self.next_post_id,
             time: now(),
@@ -229,11 +294,12 @@ impl AppState {
             agent: agent.to_string(),
             role,
             status: status.to_string(),
+            thread,
             body: clean_body,
         };
         self.next_post_id += 1;
         self.board.insert(0, post.clone());
-        self.board.truncate(200);
+        self.board.truncate(400);
         append_progress_md(&post);
         post
     }
@@ -267,7 +333,7 @@ impl AppState {
         {
             return;
         }
-        self.add_board_post(id, None, status, t);
+        self.add_board_post(id, None, status, None, t);
     }
 
     fn lead_id(&self) -> String {
@@ -481,18 +547,34 @@ fn format_utc(ms: u64) -> String {
 fn render_post_md(post: &BoardPost) -> String {
     let desk_num = format!("{:02}", post.desk_index + 1);
     format!(
-        "\n---\n<!-- ns:time={};desk={};agent={};status={} -->\n### {} (`{}` · Desk {} · {}) — {}\n\n{}\n",
+        "\n---\n<!-- ns:time={};desk={};agent={};status={};thread={} -->\n### {} (`{}` · Desk {} · {} · #{}) — {}\n\n{}\n",
         post.time,
         post.desk_index,
         post.agent,
         post.status,
+        post.thread,
         post.role,
         post.agent,
         desk_num,
         post.status,
+        post.thread,
         format_utc(post.time),
         post.body
     )
+}
+
+fn rewrite_progress_md(posts: &[BoardPost]) {
+    let path = progress_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let mut out = String::from(
+        "# Nightshift Club Progress Log\n\nLive record of work and comments posted by club members.\n",
+    );
+    for p in posts.iter().rev() {
+        out.push_str(&render_post_md(p));
+    }
+    let _ = fs::write(&path, out);
 }
 
 fn ensure_progress_md() {
@@ -524,15 +606,15 @@ fn load_progress_board() -> Vec<BoardPost> {
     };
     let mut posts = Vec::new();
     let mut id = 1u64;
-    let mut cur_meta: Option<(u64, usize, String, String)> = None;
+    let mut cur_meta: Option<(u64, usize, String, String, String)> = None;
     let mut cur_role = String::new();
     let mut cur_body: Vec<String> = Vec::new();
     let flush = |posts: &mut Vec<BoardPost>,
                  id: &mut u64,
-                 meta: &mut Option<(u64, usize, String, String)>,
+                 meta: &mut Option<(u64, usize, String, String, String)>,
                  role: &mut String,
                  body: &mut Vec<String>| {
-        if let Some((time, desk_index, agent, status)) = meta.take() {
+        if let Some((time, desk_index, agent, status, thread)) = meta.take() {
             let text = body.join("\n").trim().to_string();
             if !text.is_empty() {
                 posts.push(BoardPost {
@@ -542,6 +624,7 @@ fn load_progress_board() -> Vec<BoardPost> {
                     agent,
                     role: role.clone(),
                     status,
+                    thread,
                     body: text,
                 });
                 *id += 1;
@@ -564,6 +647,7 @@ fn load_progress_board() -> Vec<BoardPost> {
             let mut desk = 0usize;
             let mut agent = String::new();
             let mut status = "note".to_string();
+            let mut thread = "General".to_string();
             for part in rest.trim().split(';') {
                 if let Some((k, v)) = part.split_once('=') {
                     match k.trim() {
@@ -571,11 +655,12 @@ fn load_progress_board() -> Vec<BoardPost> {
                         "desk" => desk = v.trim().parse().unwrap_or(0),
                         "agent" => agent = v.trim().to_string(),
                         "status" => status = v.trim().to_string(),
+                        "thread" => thread = clean_thread(v),
                         _ => {}
                     }
                 }
             }
-            cur_meta = Some((time, desk, agent, status));
+            cur_meta = Some((time, desk, agent, status, thread));
             continue;
         }
         if cur_meta.is_some() && cur_role.is_empty() && let Some(h) = trimmed.strip_prefix("### ") {
@@ -849,12 +934,30 @@ struct Tracker {
     generation: u64,
 }
 
+fn extract_nightshift_thread(record: &Value) -> Option<String> {
+    if record["type"].as_str() != Some("USER_INPUT") {
+        return None;
+    }
+    let content = record["content"].as_str()?;
+    let lower = content.to_ascii_lowercase();
+    let idx = lower.find("/nightshift")?;
+    let after = content[idx + "/nightshift".len()..].lines().next()?.trim();
+    if after.is_empty() {
+        None
+    } else {
+        Some(clean_thread(after))
+    }
+}
+
 fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value) {
     let is_child = tracker.desks.contains_key(session);
     if !is_child && !tracker.opted_in.contains(session) {
         if is_nightshift_trigger(record) {
             tracker.opted_in.insert(session.to_string());
             let mut s = state.lock().unwrap();
+            if let Some(topic) = extract_nightshift_thread(record) {
+                s.set_active_thread(&topic);
+            }
             let lead = s.lead_id();
             s.opted_in = tracker.opted_in.len();
             s.update(&lead, "working", "Connected via /nightshift");
@@ -1280,22 +1383,38 @@ fn respond(mut r: Request, state: &State, port: u16) {
     if path == "/api/board" && r.method() == &Method::Get {
         ensure_progress_md();
         let md = fs::read_to_string(progress_path()).unwrap_or_default();
-        let posts: Vec<Value> = state
-            .lock()
-            .unwrap()
-            .board
-            .iter()
-            .map(BoardPost::to_json)
-            .collect();
+        let s = state.lock().unwrap();
+        let posts: Vec<Value> = s.board.iter().map(BoardPost::to_json).collect();
+        let threads = s.thread_summaries();
+        let active_thread = s.active_thread.clone();
+        drop(s);
         respond_json(
             r,
             200,
             json!({
                 "path": progress_path().to_string_lossy(),
                 "markdown": md,
+                "active_thread": active_thread,
+                "threads": threads,
                 "posts": posts,
             }),
         );
+        return;
+    }
+
+    if path == "/api/board/thread" && r.method() == &Method::Post {
+        let data = match read_json_body(&mut r, 4096) {
+            Ok(v) => v,
+            Err(code) => {
+                let _ = r.respond(Response::empty(code));
+                return;
+            }
+        };
+        let raw = data["thread"].as_str().unwrap_or("General");
+        let mut s = state.lock().unwrap();
+        let active = s.set_active_thread(raw);
+        let threads = s.thread_summaries();
+        respond_json(r, 200, json!({"ok": true, "active_thread": active, "threads": threads}));
         return;
     }
 
@@ -1327,7 +1446,8 @@ fn respond(mut r: Request, state: &State, port: u16) {
             .filter(|st| ["working", "idle", "blocked", "done", "note"].contains(st))
             .unwrap_or("note");
         let role = data["role"].as_str();
-        let post = s.add_board_post(&agent, role, status, body);
+        let thread = data["thread"].as_str();
+        let post = s.add_board_post(&agent, role, status, thread, body);
         if matches!(status, "working" | "idle" | "blocked" | "done") && s.office.contains_key(&agent) {
             let summary = body.lines().next().unwrap_or(body);
             if let Some(a) = s.office.get_mut(&agent) {
@@ -1346,15 +1466,14 @@ fn respond(mut r: Request, state: &State, port: u16) {
     }
 
     if path == "/api/board/clear" && r.method() == &Method::Post {
-        let path = progress_path();
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
+        let data = read_json_body(&mut r, 4096).unwrap_or_default();
+        let mut s = state.lock().unwrap();
+        if let Some(t) = data["thread"].as_str().map(str::trim).filter(|t| !t.is_empty()) {
+            s.board.retain(|p| p.thread != t);
+        } else {
+            s.board.clear();
         }
-        let _ = fs::write(
-            &path,
-            "# Nightshift Club Progress Log\n\nLive record of work and comments posted by club members.\n",
-        );
-        state.lock().unwrap().board.clear();
+        rewrite_progress_md(&s.board);
         respond_json(r, 200, json!({"ok": true}));
         return;
     }
