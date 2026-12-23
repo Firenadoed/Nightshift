@@ -22,7 +22,19 @@ jobs:
 
       - name: Build and package
         shell: pwsh
-        run: ./packaging/release.ps1
+        run: ./packaging/release.ps1 -RequireInstaller
+
+      - name: Verify release artifacts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem dist/Nightshift-Setup-*.exe
+          $zip   = Get-ChildItem dist/Nightshift-*-windows-x64-portable.zip
+          $sums  = Get-Item dist/SHA256SUMS.txt
+          if (-not $setup -or -not $zip -or -not $sums) { throw 'Missing expected release artifacts' }
+          if ($setup.Length -lt 80MB) { throw "Installer too small ($($setup.Length) bytes) - voice bundle missing?" }
+          if ($zip.Length -gt 20MB) { throw "Portable ZIP unexpectedly large ($($zip.Length) bytes)" }
+          Get-Content dist/SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
         with:

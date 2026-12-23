@@ -4,7 +4,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "1.0.0"
+  !define VERSION "1.1.0"
 !endif
 
 !define APPNAME "Nightshift"
@@ -22,7 +22,7 @@ BrandingText "${APPNAME} - a local agent activity viewer"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Nightshift.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Launch Nightshift"
 !define MUI_FINISHPAGE_TITLE "Nightshift installed"
-!define MUI_FINISHPAGE_TEXT "Nightshift is installed. Launch it, open Connections, and press Connect OpenCode if you use OpenCode. Antigravity activity is picked up automatically."
+!define MUI_FINISHPAGE_TEXT "Nightshift and offline SmolLM2 dialogue are installed. Open Connections to try sample dialogue or connect your tools."
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -31,6 +31,37 @@ BrandingText "${APPNAME} - a local agent activity viewer"
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
+
+; One manifest for install and uninstall. Do not bundle unrelated local files.
+!macro VoiceFile filename
+  File "..\voice\${filename}"
+!macroend
+!macro RemoveVoiceFile filename
+  Delete "$INSTDIR\voice\${filename}"
+!macroend
+!macro VoiceFiles operation
+  !insertmacro ${operation} "smol.gguf"
+  !insertmacro ${operation} "llama-cli.exe"
+  !insertmacro ${operation} "llama.dll"
+  !insertmacro ${operation} "ggml.dll"
+  !insertmacro ${operation} "ggml-base.dll"
+  !insertmacro ${operation} "libcurl-x64.dll"
+  !insertmacro ${operation} "libomp140.x86_64.dll"
+  !insertmacro ${operation} "ggml-cpu-x64.dll"
+  !insertmacro ${operation} "ggml-cpu-sse42.dll"
+  !insertmacro ${operation} "ggml-cpu-sandybridge.dll"
+  !insertmacro ${operation} "ggml-cpu-haswell.dll"
+  !insertmacro ${operation} "ggml-cpu-skylakex.dll"
+  !insertmacro ${operation} "ggml-cpu-icelake.dll"
+  !insertmacro ${operation} "ggml-cpu-alderlake.dll"
+  !insertmacro ${operation} "ggml-cpu-sapphirerapids.dll"
+  !insertmacro ${operation} "LICENSE-SmolLM2"
+  !insertmacro ${operation} "LICENSE-llama.cpp"
+  !insertmacro ${operation} "LICENSE-curl"
+  !insertmacro ${operation} "LICENSE-httplib"
+  !insertmacro ${operation} "LICENSE-jsonhpp"
+  !insertmacro ${operation} "LICENSE-linenoise"
+!macroend
 
 Section "Install"
   SetOutPath "$INSTDIR"
@@ -44,6 +75,9 @@ Section "Install"
 
   SetOutPath "$INSTDIR\connector"
   File "..\connector\index.ts"
+
+  SetOutPath "$INSTDIR\voice"
+  !insertmacro VoiceFiles VoiceFile
 
   SetOutPath "$INSTDIR"
   CreateDirectory "$SMPROGRAMS"
@@ -72,6 +106,8 @@ Section "Uninstall"
   Delete "$INSTDIR\Uninstall.exe"
   Delete "$INSTDIR\connector\index.ts"
   RMDir "$INSTDIR\connector"
+  !insertmacro VoiceFiles RemoveVoiceFile
+  RMDir "$INSTDIR\voice"
   RMDir "$INSTDIR"
   ; The window profile (local settings) under $INSTDIR\profile is kept on purpose.
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"

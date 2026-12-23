@@ -33,9 +33,17 @@ Default Research Club desk IDs: `lead rrl exp verify critic viz` (Floor 1) and `
 
 Select a seat or use the arrow keys to inspect activity. Switch floors to see the other six desks. Zoom, then drag the background to pan. **Recess** makes idle members wander, jump, sneak snacks and visit the cat — switch it off for still desks. The **Demo** tab uses sample data only.
 
+## Optional offline dialogue (Windows x64)
+
+**Windows setup includes offline dialogue.** No extra download is needed during setup or first launch. The lightweight portable ZIP and source checkout can add it with `powershell -NoProfile -ExecutionPolicy Bypass -File .\install-voice.ps1` beside Nightshift.exe. Keep the `voice` folder beside the executable. It contains the [SmolLM2 135M Instruct Q4_K_M model](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF) and [llama.cpp b6500](https://github.com/ggml-org/llama.cpp/releases/tag/b6500) CPU worker (~122 MB together). Setup's uninstaller removes the bundled files.
+
+Open **Connections** (bottom-left) → **Try sample dialogue** to test the selected character without posting activity. In Live mode, new signals trigger speech. SmolLM2 chooses from constrained phrasings and avoids the last opening per desk. It runs at most once per desk every 30 seconds for live events. Disabled, busy, timed-out, or unsupported inputs (including non-ASCII titles) use local templates.
+
+Antigravity focus/step titles provide the goal; tool labels provide the method. OpenCode currently supplies only tool labels. Custom clients can send `{"agent":"rrl","status":"working","goal":"Literature review","message":"Searching RRL papers"}`. Only the short title, normalized action, and character instructions go into the model prompt. Speech is never added to work history.
+
 ## Privacy
 
-Nightshift listens only on `127.0.0.1` (loopback). The OpenCode connector sends only generic tool and turn labels. For Antigravity, Nightshift extracts generic action labels — prompts, arguments, and results are not displayed or uploaded. Nothing leaves your machine.
+Nightshift listens only on `127.0.0.1` (loopback). The OpenCode connector sends generic tool and turn labels. For Antigravity, Nightshift extracts action labels, focus and step titles, role names, and terminal summaries locally.
 
 ## Uninstall
 
@@ -57,6 +65,6 @@ To cut a release locally (portable zip + installer + checksums into `dist\`):
 powershell -NoProfile -ExecutionPolicy Bypass -File packaging\release.ps1
 ```
 
-_requires NSIS for the installer; without it, only the portable zip is built._ Pushing a `v*` tag to GitHub runs the same script in CI and publishes a GitHub Release.
+NSIS is required for the installer; without it, only the portable ZIP is built. On a clean checkout the installer build downloads the pinned model and runtime and checks their SHA-256 hashes before packaging. The generated `voice/` directory stays out of Git. Pushing a `v*` tag to GitHub runs the same script in CI and publishes a GitHub Release.
 
 Artwork: `Sprites\Clubroom.aseprite` has six members and six laptops in 8 frames; `Sprites\Recess.aseprite` has six layers with eight pose frames each. `club.py` generates the room, character sheets, and animated previews with Pillow. The native project packer in `sprites.py` skips interactive image imports. See `AGENTS.md` for the unattended LibreSprite process.
