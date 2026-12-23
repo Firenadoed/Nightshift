@@ -138,6 +138,7 @@ struct BoardPost {
     status: String,
     thread: String,
     body: String,
+    details: Vec<String>,
 }
 
 impl BoardPost {
@@ -151,6 +152,7 @@ impl BoardPost {
             "status": self.status,
             "thread": self.thread,
             "body": self.body,
+            "details": self.details,
         })
     }
 }
@@ -288,6 +290,7 @@ impl AppState {
         status: &str,
         thread_override: Option<&str>,
         body: &str,
+        details: Vec<String>,
     ) -> BoardPost {
         let clean_body: String = body.trim().chars().take(2000).collect();
         let desk_index = self.desk_index_of(agent);
@@ -309,6 +312,7 @@ impl AppState {
             status: status.to_string(),
             thread,
             body: clean_body,
+            details,
         };
         self.next_post_id += 1;
         self.board_rev += 1;
@@ -316,6 +320,27 @@ impl AppState {
         self.board.truncate(400);
         append_progress_md(&post);
         post
+    }
+
+    fn append_detail_to_latest(&mut self, agent: &str, thread: Option<&str>, detail: String) {
+        let d = detail.trim().chars().take(160).collect::<String>();
+        if d.is_empty() {
+            return;
+        }
+        let target_thread = thread.unwrap_or(&self.active_thread);
+        if let Some(post) = self
+            .board
+            .iter_mut()
+            .find(|p| p.agent == agent && p.thread == target_thread)
+        {
+            if post.details.last().map(String::as_str) != Some(d.as_str())
+                && post.details.len() < 20
+            {
+                post.details.push(d);
+                self.board_rev += 1;
+                rewrite_progress_md(&self.board);
+            }
+        }
     }
 
     fn maybe_log_milestone(
@@ -360,7 +385,7 @@ impl AppState {
         }) {
             return None;
         }
-        let post = self.add_board_post(id, None, status, thread, &initial);
+        let post = self.add_board_post(id, None, status, thread, &initial, Vec::new());
         Some((post, t.to_string()))
     }
 
@@ -611,7 +636,7 @@ fn format_utc(ms: u64) -> String {
 
 fn render_post_md(post: &BoardPost) -> String {
     let desk_num = format!("{:02}", post.desk_index + 1);
-    format!(
+    let mut out = format!(
         "\n---\n<!-- ns:time={};desk={};agent={};status={};thread={} -->\n### {} (`{}` · Desk {} · {} · #{}) — {}\n\n{}\n",
         post.time,
         post.desk_index,
@@ -625,7 +650,16 @@ fn render_post_md(post: &BoardPost) -> String {
         post.thread,
         format_utc(post.time),
         post.body
-    )
+    );
+    if !post.details.is_empty() {
+        out.push_str("\n<!-- ns:details -->\n");
+        for d in &post.details {
+            out.push_str("- ");
+            out.push_str(d);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 fn rewrite_progress_md(posts: &[BoardPost]) {
@@ -674,11 +708,15 @@ fn load_progress_board() -> Vec<BoardPost> {
     let mut cur_meta: Option<(u64, usize, String, String, String)> = None;
     let mut cur_role = String::new();
     let mut cur_body: Vec<String> = Vec::new();
+    let mut cur_details: Vec<String> = Vec::new();
+    let mut in_details = false;
     let flush = |posts: &mut Vec<BoardPost>,
                  id: &mut u64,
                  meta: &mut Option<(u64, usize, String, String, String)>,
                  role: &mut String,
-                 body: &mut Vec<String>| {
+                 body: &mut Vec<String>,
+                 details: &mut Vec<String>,
+                 in_det: &mut bool| {
         if let Some((time, desk_index, agent, status, thread)) = meta.take() {
             let text = body.join("\n").trim().to_string();
             if !text.is_empty() {
@@ -691,23 +729,38 @@ fn load_progress_board() -> Vec<BoardPost> {
                     status,
                     thread,
                     body: text,
+                    details: details.clone(),
                 });
                 *id += 1;
             }
         }
         role.clear();
         body.clear();
+        details.clear();
+        *in_det = false;
     };
     for line in md.lines() {
         let trimmed = line.trim();
         if trimmed == "---" {
-            flush(&mut posts, &mut id, &mut cur_meta, &mut cur_role, &mut cur_body);
+            flush(
+                &mut posts,
+                &mut id,
+                &mut cur_meta,
+                &mut cur_role,
+                &mut cur_body,
+                &mut cur_details,
+                &mut in_details,
+            );
             continue;
         }
         if let Some(rest) = trimmed
             .strip_prefix("<!-- ns:")
             .and_then(|s| s.strip_suffix("-->"))
         {
+            if rest.trim() == "details" {
+                in_details = true;
+                continue;
+            }
             let mut time = 0u64;
             let mut desk = 0usize;
             let mut agent = String::new();
@@ -733,10 +786,27 @@ fn load_progress_board() -> Vec<BoardPost> {
             continue;
         }
         if cur_meta.is_some() {
-            cur_body.push(line.to_string());
+            if in_details {
+                if let Some(item) = trimmed.strip_prefix("- ") {
+                    let clean = item.trim();
+                    if !clean.is_empty() {
+                        cur_details.push(clean.to_string());
+                    }
+                }
+            } else {
+                cur_body.push(line.to_string());
+            }
         }
     }
-    flush(&mut posts, &mut id, &mut cur_meta, &mut cur_role, &mut cur_body);
+    flush(
+        &mut posts,
+        &mut id,
+        &mut cur_meta,
+        &mut cur_role,
+        &mut cur_body,
+        &mut cur_details,
+        &mut in_details,
+    );
     posts.reverse();
     posts.truncate(200);
     posts
@@ -1000,6 +1070,63 @@ struct Tracker {
     generation: u64,
 }
 
+fn short_path(raw: &str) -> String {
+    let norm = raw.replace('\\', "/");
+    let parts: Vec<&str> = norm.split('/').filter(|s| !s.is_empty()).collect();
+    match parts.len() {
+        0 => String::new(),
+        1 => parts[0].to_string(),
+        n => format!("{}/{}", parts[n - 2], parts[n - 1]),
+    }
+}
+
+fn extract_tool_detail(tool: &str, args: &Value) -> Option<String> {
+    let has = |terms: &[&str]| terms.iter().any(|t| tool.contains(t));
+    if has(&["command", "terminal", "shell"]) {
+        if let Some(cmd) = args
+            .get("CommandLine")
+            .or_else(|| args.get("command"))
+            .and_then(clean_arg)
+        {
+            return Some(format!("CMD: {cmd}"));
+        }
+        if let Some(sum) = args.get("toolSummary").and_then(clean_arg) {
+            return Some(format!("CMD: {sum}"));
+        }
+        return None;
+    }
+    if has(&["edit", "write", "replace", "patch"]) {
+        if let Some(p) = args
+            .get("Path")
+            .or_else(|| args.get("TargetFile"))
+            .or_else(|| args.get("AbsolutePath"))
+            .or_else(|| args.get("path"))
+            .and_then(clean_arg)
+        {
+            let sp = short_path(&p);
+            if !sp.is_empty() {
+                return Some(format!("FILE: Edited {sp}"));
+            }
+        }
+        return None;
+    }
+    if has(&["read", "view"]) {
+        if let Some(p) = args
+            .get("Path")
+            .or_else(|| args.get("AbsolutePath"))
+            .or_else(|| args.get("path"))
+            .and_then(clean_arg)
+        {
+            let sp = short_path(&p);
+            if !sp.is_empty() {
+                return Some(format!("FILE: Read {sp}"));
+            }
+        }
+        return None;
+    }
+    None
+}
+
 fn extract_nightshift_thread(record: &Value) -> Option<String> {
     if record["type"].as_str() != Some("USER_INPUT") {
         return None;
@@ -1134,6 +1261,13 @@ fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value)
                     if has(&["ask", "permission"]) {
                         emit("blocked", "Waiting for input");
                         continue;
+                    }
+                    if let Some(detail) = extract_tool_detail(tool, args) {
+                        state.lock().unwrap().append_detail_to_latest(
+                            &desk,
+                            pinned_thread.as_deref(),
+                            detail,
+                        );
                     }
                     if has(&["command", "terminal", "shell"]) {
                         if let Some(summary) = args.get("toolSummary").and_then(clean_arg) {
@@ -1551,7 +1685,30 @@ fn respond(mut r: Request, state: &State, port: u16) {
         } else {
             voice::fallback_board_note(body, status)
         };
-        let post = s.add_board_post(&agent, role, status, thread, &initial_body);
+        let mut details: Vec<String> = Vec::new();
+        if let Some(arr) = data["details"].as_array() {
+            for v in arr {
+                if let Some(item) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    details.push(item.chars().take(160).collect());
+                }
+            }
+        }
+        if let Some(arr) = data["files"].as_array() {
+            for v in arr {
+                if let Some(item) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    details.push(format!("FILE: {}", short_path(item)));
+                }
+            }
+        }
+        if let Some(arr) = data["commands"].as_array() {
+            for v in arr {
+                if let Some(item) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    details.push(format!("CMD: {}", item.chars().take(140).collect::<String>()));
+                }
+            }
+        }
+        details.truncate(20);
+        let post = s.add_board_post(&agent, role, status, thread, &initial_body, details);
         if matches!(status, "working" | "idle" | "blocked" | "done") && s.office.contains_key(&agent) {
             let summary = body.lines().next().unwrap_or(body);
             if let Some(a) = s.office.get_mut(&agent) {

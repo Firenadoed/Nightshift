@@ -56,16 +56,21 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         t.locator('#obj-connect').click()
         assert t.locator('#settings').evaluate('el=>el.open')
         t.locator('#close').click()
-        # Post a progress comment to #thesis (case-insensitive reuse of Thesis) and verify clean logs
-        rb=t.request.post('http://127.0.0.1:5176/api/board',data=dict(agent='rrl',thread='#thesis',status='done',body='Found 5 key RRL papers on RAG faithfulness.'))
+        # Post a progress comment to #thesis (case-insensitive reuse of Thesis) with file/command insights
+        rb=t.request.post('http://127.0.0.1:5176/api/board',data=dict(agent='rrl',thread='#thesis',status='done',body='Found 5 key RRL papers on RAG faithfulness.',files=['notes/rrl.md'],commands=['python fetch_papers.py']))
         assert rb.status==200
         t.locator('#obj-board').click()
         t.wait_for_function("document.querySelectorAll('#board-feed .post').length>=1")
         assert '# Thesis' in t.locator('#thread-title').inner_text()
-        assert 'RRL Searcher' in t.locator('#board-feed .post').first.inner_text()
-        assert 'Found 5 key RRL papers' in t.locator('#board-feed .post').first.inner_text()
+        first_post=t.locator('#board-feed .post').first
+        assert 'RRL Searcher' in first_post.inner_text()
+        assert 'Found 5 key RRL papers' in first_post.inner_text()
+        # Click post to expand file & command insights
+        first_post.click()
+        assert 'notes/rrl.md' in first_post.locator('.post-details').inner_text()
+        assert 'python fetch_papers.py' in first_post.locator('.post-details').inner_text()
         prog_text=prog.read_text(encoding='utf-8')
-        assert 'Thesis' in prog_text and 'Editing a file' not in prog_text
+        assert 'Thesis' in prog_text and 'notes/rrl.md' in prog_text and 'Editing a file' not in prog_text
         t.locator('#board-close').click()
         # Switch to Coding mode and back to Research mode
         t.locator('#mode-coding').click()

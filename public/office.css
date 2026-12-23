@@ -149,7 +149,9 @@ h4{font-size:10px;letter-spacing:1.35px;color:var(--dim);margin:18px 0 8px}p{fon
 .chip.on{background:#2d2848;border-color:#6b5cc2;color:#fff}
 .chip img{width:18px;height:18px;border-radius:50%;image-rendering:pixelated;object-fit:contain}
 .board-feed{display:flex;flex-direction:column;gap:10px;min-height:240px;max-height:46vh;overflow:auto;padding-right:4px;scrollbar-width:thin;scrollbar-color:#404057 transparent}
-.post{background:#141421;border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.post{background:#141421;border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;cursor:pointer;transition:border-color .15s,background .15s}
+.post:hover{border-color:#4b466b;background:#171728}
+.post.open{border-color:#6b5cc2;background:#18172a}
 .post-head{display:flex;align-items:center;gap:10px}
 .post-head .portrait{width:36px;height:36px;border-radius:9px}
 .post-author{display:flex;flex-direction:column;gap:2px;min-width:0}
@@ -157,6 +159,16 @@ h4{font-size:10px;letter-spacing:1.35px;color:var(--dim);margin:18px 0 8px}p{fon
 .post-author .meta{font-size:11px}
 .post-right{margin-left:auto;display:flex;align-items:center;gap:8px}
 .post-body{font-size:13px;line-height:1.55;color:#e3e2f0;white-space:pre-wrap;overflow-wrap:anywhere;padding-left:46px}
+.post-foot{display:flex;align-items:center;justify-content:space-between;padding-left:46px;font-size:11px;color:var(--dim)}
+.post-toggle{color:#b7aee8;font-weight:600}
+.post-details{margin-left:46px;padding:10px 12px;border-radius:9px;background:#10101b;border:1px solid #29293e;display:none;flex-direction:column;gap:6px}
+.post.open .post-details{display:flex}
+.detail-row{display:flex;align-items:flex-start;gap:8px;font:12px/1.45 Consolas,'Cascadia Mono',monospace;color:#d8d6ee;overflow-wrap:anywhere}
+.dtag{font:10px/1.2 'Segoe UI',system-ui,sans-serif;font-weight:700;padding:2px 6px;border-radius:5px;flex-shrink:0;margin-top:2px;letter-spacing:.4px}
+.dtag.file{background:#2d2650;color:#d6caff}
+.dtag.cmd{background:#183734;color:#84f0ce}
+.dtag.info{background:#1d2c46;color:#9cc7ff}
+.detail-empty{font-size:12px;color:var(--dim)}
 .post-empty{text-align:center;color:var(--dim);padding:42px 16px;font-size:13px}
 .note{--state:#78b7ff}
 .board-form{display:flex;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line);flex-wrap:wrap}

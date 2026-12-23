@@ -390,6 +390,7 @@ for(const id of ['settings','club-dialog','agent-dialog','board-dialog']){
 
 // Club Message Board (progress.md)
 let boardPosts=[],boardThreads=[],activeThread='General',selectedThread='General',boardFilter='all',boardTab='feed',lastBoardCount=-1
+const openPosts=new Set()
 function populatePostAgents(){
   const sel=$('post-agent'),cur=sel.value
   sel.replaceChildren()
@@ -445,10 +446,31 @@ function renderBoard(){
   }
   for(const p of list){
     const el=document.createElement('div')
-    el.className='post'
+    const dets=Array.isArray(p.details)?p.details:[]
+    const isOpen=openPosts.has(p.id)
+    el.className='post'+(isOpen?' open':'')
+    el.tabIndex=0
     const tbadge=selectedThread==='__all__'?` · #${esc(p.thread||'General')}`:''
-    el.innerHTML=`<div class="post-head">${avatar(p.desk_index)}<div class="post-author"><b>${esc(p.role)}</b><span class="meta">Desk ${pad(p.desk_index+1)} · ${esc(p.agent)}${tbadge}</span></div><div class="post-right"><span class="badge ${esc(p.status)}"><i></i>${esc(p.status)}</span><time>${format(p.time)}</time></div></div><div class="post-body"></div>`
+    const detLabel=dets.length?`${dets.length} ${dets.length===1?'detail':'details'}`:'Details'
+    const detHtml=dets.length
+      ?dets.map(d=>{
+        let cls='info',tag='INFO',txt=d
+        if(d.startsWith('FILE: ')){cls='file';tag='FILE';txt=d.slice(6)}
+        else if(d.startsWith('CMD: ')){cls='cmd';tag='CMD';txt=d.slice(5)}
+        return `<div class="detail-row"><span class="dtag ${cls}">${tag}</span><span>${esc(txt)}</span></div>`
+      }).join('')
+      :`<div class="detail-empty">Thread #${esc(p.thread||'General')} · Desk ${pad(p.desk_index+1)} (${esc(p.agent)}) — No files or commands recorded on this update yet.</div>`
+    el.innerHTML=`<div class="post-head">${avatar(p.desk_index)}<div class="post-author"><b>${esc(p.role)}</b><span class="meta">Desk ${pad(p.desk_index+1)} · ${esc(p.agent)}${tbadge}</span></div><div class="post-right"><span class="badge ${esc(p.status)}"><i></i>${esc(p.status)}</span><time>${format(p.time)}</time></div></div><div class="post-body"></div><div class="post-foot"><span class="post-toggle">${detLabel} ${isOpen?'▴':'▾'}</span></div><div class="post-details">${detHtml}</div>`
     el.querySelector('.post-body').textContent=p.body
+    const toggle=()=>{
+      if(openPosts.has(p.id))openPosts.delete(p.id)
+      else openPosts.add(p.id)
+      const nowOpen=openPosts.has(p.id)
+      el.classList.toggle('open',nowOpen)
+      el.querySelector('.post-toggle').textContent=`${detLabel} ${nowOpen?'▴':'▾'}`
+    }
+    el.onclick=toggle
+    el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle()}}
     feed.append(el)
   }
 }
