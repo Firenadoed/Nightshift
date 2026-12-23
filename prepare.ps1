@@ -1,9 +1,14 @@
-param([int]$EditorId=0,[switch]$Recess)
+param([int]$EditorId=0,[switch]$Recess,[switch]$Antics)
 $ErrorActionPreference='Stop'
 Set-Location $PSScriptRoot
-python club.py
+if ($Antics -and $Recess) {throw 'Choose one animation set per run'}
+if ($Antics) {python -m antics} else {python club.py}
 if ($LASTEXITCODE) {throw 'Could not build animation'}
-if ($Recess) {
+$frames=8
+if ($Antics) {
+    python sprites.py --antics
+    $latest='latest-antics.txt'; $n=6; $w=576; $h=96; $extra='--antics'; $frames=180
+} elseif ($Recess) {
     python sprites.py --recess
     $latest='latest-recess.txt'; $n=6; $w=336; $h=72; $extra='--recess'
 } else {
@@ -23,11 +28,11 @@ $script=@"
   var s=app.activeSprite;
   if(!s||s.filename.replace(/\\/g,'/')!==source||s.layerCount!==$n||s.width!==$w||s.height!==$h)throw Error('Wrong source');
   for(var i=0;i<$n;i++){
-    for(var j=0;j<8;j++)if(!s.layer(i).cel(j))throw Error('Missing cel');
-    if(s.layer(i).cel(8))throw Error('Extra frame');
+    for(var j=0;j<$frames;j++)if(!s.layer(i).cel(j))throw Error('Missing cel');
+    if(s.layer(i).cel($frames))throw Error('Extra frame');
   }
   s.saveAs($target,true);
-  console.log('Nightshift: $n layers, eight frames saved');
+  console.log('Nightshift: $n layers, $frames frames saved');
 })();
 "@
 $script | Set-Content Sprites/import.js -Encoding ascii

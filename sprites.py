@@ -8,16 +8,29 @@ base=Path(__file__).resolve().parent
 folder=base/'Sprites'
 recess='--recess' in sys.argv
 if recess:sys.argv.remove('--recess')
-atlas=Image.open(base/('public/recess.png' if recess else 'public/actors.png')).convert('RGBA')
-W,H,N=(56,72,6) if recess else (48,56,12)
+antics='--antics' in sys.argv
+if antics:
+    sys.argv.remove('--antics')
+    sheets=[Image.open(base/f'public/antics{j}.png').convert('RGBA') for j in range(6)]
+    W,H,N=96,96,6
+    frame_count=180
+    assert all(sheet.size==(12*W,15*H) for sheet in sheets)
+else:
+    atlas=Image.open(base/('public/recess.png' if recess else 'public/actors.png')).convert('RGBA')
+    W,H,N=(56,72,6) if recess else (48,56,12)
+    frame_count=8
 width,height=6*W,H*(N//6)
-assert atlas.size==(width,height*8)
+if not antics:assert atlas.size==(width,height*frame_count)
 def chunk(t,data):
     return pack('<IH',6+len(data),t)+data
 def layer(n):
     name=(('Member ' if n<6 else 'Laptop ')+str(n%6+1)).encode()
+    if antics:name=[b'Komaro',b'Ume',b'Tan',b'Hisako',b'Arisu',b'Hiratsuka'][n]
     return chunk(0x2004,pack('<6HB3xH',3,0,0,0,0,0,255,len(name))+name)
 def tile(f,n):
+    if antics:
+        x=f%12*W;y=f//12*H
+        return sheets[n].crop((x,y,x+W,y+H))
     x=n%6*W;y=f*height+n//6*H
     return atlas.crop((x,y,x+W,y+H))
 def frame(f):
@@ -29,9 +42,9 @@ def frame(f):
     return pack('<IHHH2xI',len(data)+16,0xf1fa,len(pieces),140,len(pieces))+data
 def check(p):
     data=p.read_bytes()
-    assert unpack_from('<I5H',data)==(len(data),0xa5e0,8,width,height,32)
+    assert unpack_from('<I5H',data)==(len(data),0xa5e0,frame_count,width,height,32)
     pos=128;layers=0;prev={}
-    for f in range(8):
+    for f in range(frame_count):
         size,magic,count,ms=unpack_from('<IHHH',data,pos)
         assert magic==0xf1fa and ms==140
         end=pos+size;pos+=16
@@ -55,18 +68,18 @@ def check(p):
             seen.add(n)
         assert pos==end and len(seen)==N
     assert layers==N and pos==len(data)
-    print(f'Verified 8 frames, {N} layers, {8*N} pixel-exact cels:',p)
+    print(f'Verified {frame_count} frames, {N} layers, {frame_count*N} pixel-exact cels:',p)
 if __name__=='__main__':
     if len(sys.argv)>1:
         check(Path(sys.argv[1]))
     else:
-        body=b''.join(frame(f) for f in range(8))
-        head=pack('<I5HIH8xB3xHBB',128+len(body),0xa5e0,8,width,height,32,1,140,0,256,1,1)
-        stem='Recess' if recess else 'Clubroom'
+        body=b''.join(frame(f) for f in range(frame_count))
+        head=pack('<I5HIH8xB3xHBB',128+len(body),0xa5e0,frame_count,width,height,32,1,140,0,256,1,1)
+        stem='Antics' if antics else 'Recess' if recess else 'Clubroom'
         p=folder/(stem+'.aseprite')
         if p.exists():
             import uuid
             p=folder/f'{stem}-{uuid.uuid4().hex[:10]}-edit.aseprite'
         with p.open('xb') as w:w.write(head.ljust(128,b'\0')+body)
         check(p)
-        (folder/('latest-recess.txt' if recess else 'latest.txt')).write_text(p.as_posix(),encoding='utf8')
+        (folder/('latest-antics.txt' if antics else 'latest-recess.txt' if recess else 'latest.txt')).write_text(p.as_posix(),encoding='utf8')

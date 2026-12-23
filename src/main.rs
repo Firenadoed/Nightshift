@@ -140,6 +140,7 @@ struct BoardPost {
     body: String,
     details: Vec<String>,
     images: Vec<String>,
+    pinned: bool,
 }
 
 impl BoardPost {
@@ -155,6 +156,32 @@ impl BoardPost {
             "body": self.body,
             "details": self.details,
             "images": self.images,
+            "pinned": self.pinned,
+        })
+    }
+}
+
+#[derive(Clone)]
+struct ChatMsg {
+    id: u64,
+    time: u64,
+    sender: String, // "user" or "agent"
+    desk_index: usize,
+    role: String,
+    thread: String,
+    text: String,
+}
+
+impl ChatMsg {
+    fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "time": self.time,
+            "sender": self.sender,
+            "desk_index": self.desk_index,
+            "role": self.role,
+            "thread": self.thread,
+            "text": self.text,
         })
     }
 }
@@ -183,6 +210,9 @@ struct AppState {
     office: Map<String, Value>,
     board: Vec<BoardPost>,
     board_rev: u64,
+    chat: Vec<ChatMsg>,
+    chat_rev: u64,
+    next_chat_id: u64,
     threads: Vec<String>,
     active_thread: String,
     next_post_id: u64,
@@ -190,6 +220,8 @@ struct AppState {
     api_last_seen: u64,
     folders: usize,
     opted_in: usize,
+    connected_sessions: Vec<(String, String)>,
+    detached_sessions: Vec<String>,
     generation: u64,
 }
 
@@ -216,6 +248,9 @@ impl AppState {
             office,
             board,
             board_rev: 0,
+            chat: Vec::new(),
+            chat_rev: 0,
+            next_chat_id: 1,
             threads,
             active_thread,
             next_post_id,
@@ -223,6 +258,8 @@ impl AppState {
             api_last_seen: 0,
             folders: 0,
             opted_in: 0,
+            connected_sessions: Vec::new(),
+            detached_sessions: Vec::new(),
             generation: 0,
         }
     }
@@ -287,6 +324,53 @@ impl AppState {
             .unwrap_or_else(|| id.to_string())
     }
 
+    fn push_chat(
+        &mut self,
+        sender: &str,
+        agent: &str,
+        role_override: Option<&str>,
+        thread: Option<&str>,
+        text: &str,
+    ) {
+        let clean: String = text.trim().chars().take(1600).collect();
+        if clean.is_empty() {
+            return;
+        }
+        let desk_index = self.desk_index_of(agent);
+        let role = if sender == "user" {
+            "You".to_string()
+        } else {
+            role_override
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.chars().take(60).collect())
+                .unwrap_or_else(|| self.role_name_for(agent))
+        };
+        let thr = thread.unwrap_or(&self.active_thread).to_string();
+        if self
+            .chat
+            .last()
+            .is_some_and(|m| m.sender == sender && m.text == clean && now().saturating_sub(m.time) < 5000)
+        {
+            return;
+        }
+        self.chat.push(ChatMsg {
+            id: self.next_chat_id,
+            time: now(),
+            sender: sender.to_string(),
+            desk_index,
+            role,
+            thread: thr,
+            text: clean,
+        });
+        self.next_chat_id += 1;
+        self.chat_rev += 1;
+        if self.chat.len() > 80 {
+            let excess = self.chat.len() - 80;
+            self.chat.drain(0..excess);
+        }
+    }
+
     fn add_board_post(
         &mut self,
         agent: &str,
@@ -319,6 +403,7 @@ impl AppState {
             body: clean_body,
             details,
             images,
+            pinned: false,
         };
         self.next_post_id += 1;
         self.board_rev += 1;
@@ -471,10 +556,13 @@ impl AppState {
             "roster": self.roster.iter().map(DeskSpec::to_json).collect::<Vec<_>>(),
             "board_count": self.board.len(),
             "board_rev": self.board_rev,
+            "chat_rev": self.chat_rev,
+            "chat_count": self.chat.len(),
             "connections": {
                 "local_voice": voice::installed(),
                 "folders": self.folders,
                 "opted_in": self.opted_in,
+                "sessions": self.connected_sessions.iter().map(|(id, thr)| json!({"id": id, "thread": thr})).collect::<Vec<_>>(),
                 "plugin": plugin_path().is_file(),
                 "opencode_active": self.opencode_active,
                 "api_active": api_active,
@@ -744,13 +832,15 @@ fn format_utc(ms: u64) -> String {
 
 fn render_post_md(post: &BoardPost) -> String {
     let desk_num = format!("{:02}", post.desk_index + 1);
+    let pin_tag = if post.pinned { ";pinned=1" } else { "" };
     let mut out = format!(
-        "\n---\n<!-- ns:time={};desk={};agent={};status={};thread={} -->\n### {} (`{}` · Desk {} · {} · #{}) — {}\n\n{}\n",
+        "\n---\n<!-- ns:time={};desk={};agent={};status={};thread={}{} -->\n### {} (`{}` · Desk {} · {} · #{}) — {}\n\n{}\n",
         post.time,
         post.desk_index,
         post.agent,
         post.status,
         post.thread,
+        pin_tag,
         post.role,
         post.agent,
         desk_num,
@@ -819,7 +909,7 @@ fn load_progress_board() -> Vec<BoardPost> {
     };
     let mut posts = Vec::new();
     let mut id = 1u64;
-    let mut cur_meta: Option<(u64, usize, String, String, String)> = None;
+    let mut cur_meta: Option<(u64, usize, String, String, String, bool)> = None;
     let mut cur_role = String::new();
     let mut cur_body: Vec<String> = Vec::new();
     let mut cur_details: Vec<String> = Vec::new();
@@ -827,13 +917,13 @@ fn load_progress_board() -> Vec<BoardPost> {
     let mut section = 0u8; // 0 = body, 1 = details, 2 = images
     let flush = |posts: &mut Vec<BoardPost>,
                  id: &mut u64,
-                 meta: &mut Option<(u64, usize, String, String, String)>,
+                 meta: &mut Option<(u64, usize, String, String, String, bool)>,
                  role: &mut String,
                  body: &mut Vec<String>,
                  details: &mut Vec<String>,
                  images: &mut Vec<String>,
                  sec: &mut u8| {
-        if let Some((time, desk_index, agent, status, thread)) = meta.take() {
+        if let Some((time, desk_index, agent, status, thread, pinned)) = meta.take() {
             let text = body.join("\n").trim().to_string();
             if !text.is_empty() {
                 posts.push(BoardPost {
@@ -847,6 +937,7 @@ fn load_progress_board() -> Vec<BoardPost> {
                     body: text,
                     details: details.clone(),
                     images: images.clone(),
+                    pinned,
                 });
                 *id += 1;
             }
@@ -889,6 +980,7 @@ fn load_progress_board() -> Vec<BoardPost> {
             let mut agent = String::new();
             let mut status = "note".to_string();
             let mut thread = "General".to_string();
+            let mut pinned = false;
             for part in rest.trim().split(';') {
                 if let Some((k, v)) = part.split_once('=') {
                     match k.trim() {
@@ -897,11 +989,12 @@ fn load_progress_board() -> Vec<BoardPost> {
                         "agent" => agent = v.trim().to_string(),
                         "status" => status = v.trim().to_string(),
                         "thread" => thread = clean_thread(v),
+                        "pinned" => pinned = v.trim() == "1" || v.trim() == "true",
                         _ => {}
                     }
                 }
             }
-            cur_meta = Some((time, desk, agent, status, thread));
+            cur_meta = Some((time, desk, agent, status, thread, pinned));
             continue;
         }
         if cur_meta.is_some() && cur_role.is_empty() && let Some(h) = trimmed.strip_prefix("### ") {
@@ -1338,10 +1431,40 @@ fn extract_nightshift_thread(record: &Value) -> Option<String> {
     Some(clean_thread(after))
 }
 
+fn is_nightshift_detach(record: &Value) -> bool {
+    if record["type"].as_str() != Some("USER_INPUT") {
+        return false;
+    }
+    let Some(content) = record["content"].as_str() else {
+        return false;
+    };
+    let lower = content.to_ascii_lowercase();
+    let Some(idx) = lower.find("/nightshift") else {
+        return false;
+    };
+    let after = lower[idx + "/nightshift".len()..].trim();
+    matches!(
+        after.split_whitespace().next(),
+        Some("off" | "detach" | "stop" | "disconnect")
+    )
+}
+
 fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value) {
     let is_child = tracker.desks.contains_key(session);
+    if !is_child && tracker.opted_in.contains(session) && is_nightshift_detach(record) {
+        tracker.opted_in.remove(session);
+        tracker.session_threads.remove(session);
+        tracker.turns.remove(session);
+        tracker.goals.remove(session);
+        let mut s = state.lock().unwrap();
+        let lead = s.lead_id();
+        s.opted_in = tracker.opted_in.len();
+        save_sessions(s.opencode_active, &tracker.session_threads);
+        s.update(&lead, "idle", "Detached via /nightshift off");
+        return;
+    }
     if !is_child && !tracker.opted_in.contains(session) {
-        if is_nightshift_trigger(record) {
+        if is_nightshift_trigger(record) && !is_nightshift_detach(record) {
             tracker.opted_in.insert(session.to_string());
             let mut s = state.lock().unwrap();
             let thread = if let Some(topic) = extract_nightshift_thread(record) {
@@ -1356,6 +1479,9 @@ fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value)
             save_sessions(oc_active, &tracker.session_threads);
             let lead = s.lead_id();
             s.opted_in = tracker.opted_in.len();
+            if let Some(txt) = record["content"].as_str() {
+                s.push_chat("user", &lead, None, Some(&thread), txt);
+            }
             let logged =
                 s.update_in_thread(&lead, "working", "Connected via /nightshift", Some(&thread));
             drop(s);
@@ -1399,7 +1525,18 @@ fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value)
     let emit = |status: &str, text: &str| report(status, text, "");
 
     match record["type"].as_str() {
-        Some("USER_INPUT") => emit("working", "Received a new request"),
+        Some("USER_INPUT") => {
+            if let Some(txt) = record["content"].as_str() {
+                state.lock().unwrap().push_chat(
+                    "user",
+                    &desk,
+                    None,
+                    pinned_thread.as_deref(),
+                    txt,
+                );
+            }
+            emit("working", "Received a new request");
+        }
         Some("SYSTEM_MESSAGE") => {
             if !is_lead {
                 emit("working", "Started subagent task");
@@ -1516,6 +1653,15 @@ fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value)
                     report("working", msg, goal);
                 }
             } else if record["content"].is_string() {
+                if let Some(txt) = record["content"].as_str() {
+                    state.lock().unwrap().push_chat(
+                        "agent",
+                        &desk,
+                        label.as_deref(),
+                        pinned_thread.as_deref(),
+                        txt,
+                    );
+                }
                 if !turn.is_empty() {
                     let raw_sum = turn.summary();
                     let details = std::mem::take(&mut turn.details);
@@ -1654,8 +1800,11 @@ fn watch(state: State) {
             }
         }
 
-        // Clear opted-in sessions if user clicked Disconnect sessions
-        let cur_gen = state.lock().unwrap().generation;
+        // Clear opted-in sessions if user clicked Disconnect sessions, or detach individual sessions
+        let (cur_gen, to_detach) = {
+            let mut s = state.lock().unwrap();
+            (s.generation, std::mem::take(&mut s.detached_sessions))
+        };
         if cur_gen != tracker.generation {
             tracker.generation = cur_gen;
             tracker.opted_in.clear();
@@ -1664,6 +1813,16 @@ fn watch(state: State) {
             tracker.pending.clear();
             tracker.goals.clear();
             tracker.turns.clear();
+        }
+        if !to_detach.is_empty() {
+            for sid in to_detach {
+                tracker.opted_in.remove(&sid);
+                tracker.session_threads.remove(&sid);
+                tracker.turns.remove(&sid);
+                tracker.goals.remove(&sid);
+            }
+            let oc = state.lock().unwrap().opencode_active;
+            save_sessions(oc, &tracker.session_threads);
         }
 
         let mut count = 0;
@@ -1715,6 +1874,18 @@ fn watch(state: State) {
             let mut s = state.lock().unwrap();
             s.folders = count;
             s.opted_in = tracker.opted_in.len();
+            s.connected_sessions = tracker
+                .opted_in
+                .iter()
+                .map(|sid| {
+                    let thr = tracker
+                        .session_threads
+                        .get(sid)
+                        .cloned()
+                        .unwrap_or_else(|| "General".to_string());
+                    (sid.clone(), thr)
+                })
+                .collect();
             let lead = s.lead_id();
             let ids: Vec<String> = s.roster.iter().map(|d| d.id.clone()).collect();
             for id in ids {
@@ -1831,6 +2002,26 @@ fn respond(mut r: Request, state: &State, port: u16) {
         return;
     }
 
+    if path == "/api/session/detach" && r.method() == &Method::Post {
+        let data = match read_json_body(&mut r, 4096) {
+            Ok(v) => v,
+            Err(code) => {
+                let _ = r.respond(Response::empty(code));
+                return;
+            }
+        };
+        let Some(sid) = data["session"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+            let _ = r.respond(Response::empty(400));
+            return;
+        };
+        let mut s = state.lock().unwrap();
+        s.detached_sessions.push(sid.to_string());
+        s.connected_sessions.retain(|(id, _)| id != sid);
+        s.opted_in = s.connected_sessions.len();
+        respond_json(r, 200, json!({"ok": true}));
+        return;
+    }
+
     if path == "/api/session/disconnect" && r.method() == &Method::Post {
         let mut s = state.lock().unwrap();
         s.opencode_active = false;
@@ -1888,6 +2079,102 @@ fn respond(mut r: Request, state: &State, port: u16) {
                 "posts": posts,
             }),
         );
+        return;
+    }
+
+    if path == "/api/chat" && r.method() == &Method::Get {
+        let s = state.lock().unwrap();
+        let messages: Vec<Value> = s.chat.iter().map(ChatMsg::to_json).collect();
+        let rev = s.chat_rev;
+        let active_thread = s.active_thread.clone();
+        drop(s);
+        respond_json(
+            r,
+            200,
+            json!({"rev": rev, "active_thread": active_thread, "messages": messages}),
+        );
+        return;
+    }
+
+    if path == "/api/board/pin" && r.method() == &Method::Post {
+        let data = match read_json_body(&mut r, 4096) {
+            Ok(v) => v,
+            Err(code) => {
+                let _ = r.respond(Response::empty(code));
+                return;
+            }
+        };
+        let Some(pid) = data["id"].as_u64() else {
+            let _ = r.respond(Response::empty(400));
+            return;
+        };
+        let mut s = state.lock().unwrap();
+        let mut pinned = false;
+        if let Some(p) = s.board.iter_mut().find(|p| p.id == pid) {
+            p.pinned = !p.pinned;
+            pinned = p.pinned;
+            s.board_rev += 1;
+            rewrite_progress_md(&s.board);
+        }
+        respond_json(r, 200, json!({"ok": true, "pinned": pinned}));
+        return;
+    }
+
+    if path == "/api/board/thread/rename" && r.method() == &Method::Post {
+        let data = match read_json_body(&mut r, 4096) {
+            Ok(v) => v,
+            Err(code) => {
+                let _ = r.respond(Response::empty(code));
+                return;
+            }
+        };
+        let from = data["from"].as_str().unwrap_or("").trim();
+        let to = clean_thread(data["to"].as_str().unwrap_or(""));
+        if from.is_empty() || from == "General" || to == "General" {
+            let _ = r.respond(Response::empty(400));
+            return;
+        }
+        let mut s = state.lock().unwrap();
+        for p in &mut s.board {
+            if p.thread == from {
+                p.thread = to.clone();
+            }
+        }
+        s.threads.retain(|t| t != from);
+        if !s.threads.contains(&to) {
+            s.threads.push(to.clone());
+        }
+        if s.active_thread == from {
+            s.active_thread = to.clone();
+        }
+        s.board_rev += 1;
+        rewrite_progress_md(&s.board);
+        respond_json(r, 200, json!({"ok": true, "thread": to}));
+        return;
+    }
+
+    if path == "/api/board/thread/delete" && r.method() == &Method::Post {
+        let data = match read_json_body(&mut r, 4096) {
+            Ok(v) => v,
+            Err(code) => {
+                let _ = r.respond(Response::empty(code));
+                return;
+            }
+        };
+        let target = data["thread"].as_str().unwrap_or("").trim();
+        if target.is_empty() || target == "General" {
+            let _ = r.respond(Response::empty(400));
+            return;
+        }
+        let mut s = state.lock().unwrap();
+        s.board.retain(|p| p.thread != target);
+        s.threads.retain(|t| t != target);
+        if s.active_thread == target {
+            s.active_thread = "General".to_string();
+        }
+        s.board_rev += 1;
+        rewrite_progress_md(&s.board);
+        respond_json(r, 200, json!({"ok": true}));
         return;
     }
 

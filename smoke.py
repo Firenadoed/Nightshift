@@ -23,8 +23,10 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             f.write('{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"write_file","args":"ignored_file"}]}\n')
         t.wait_for_timeout(1800)
         assert t.evaluate('data.office.lead.events.length')==0
-        # Clock toggles Demo mode; take Preview.png of full-room clubroom
+        # Clock toggles Demo mode; play a character scene and take Preview.png of full-room clubroom
         t.locator('#obj-mode').click()
+        t.locator('#world .seat').nth(0).click()
+        t.locator('#scene').click()
         t.wait_for_selector('.walker.play',timeout=15000)
         t.screenshot(path='Preview.png')
         # Clock back to Live; Cat toggles Recess off & on

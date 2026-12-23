@@ -277,6 +277,17 @@ function draw(){
   $('oc-badge').textContent=plugin?'Installed':'Not installed'
   $('h-api').className='harness-pill '+(apiActive?'active':'')
   $('h-api-state').textContent=apiActive?'Receiving updates':'Idle'
+  const sc=$('session-chips')
+  sc.replaceChildren()
+  for(const s of (data.connections?.sessions||[])){
+    const chip=document.createElement('span')
+    chip.className='session-chip'
+    chip.innerHTML=`<span>Antigravity · #${esc(s.thread||'General')}</span><button type="button" title="Detach this chat">× Detach</button>`
+    chip.querySelector('button').onclick=async()=>{
+      await fetch('/api/session/detach',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:s.id})})
+    }
+    sc.append(chip)
+  }
   $('oc-connect').textContent=plugin?'Reinstall plugin':'Connect OpenCode'
   $('oc-disconnect').hidden=!plugin
 }
@@ -502,8 +513,12 @@ function renderBoard(){
   }
   if(selectedThread==='__all__'||selectedThread==='General'){
     moveBtn.hidden=true
+    $('rename-thread').hidden=true
+    $('delete-thread').hidden=true
   }else{
     moveBtn.hidden=false
+    $('rename-thread').hidden=false
+    $('delete-thread').hidden=false
     moveBtn.textContent=curIsMini?'Promote':'Tuck in #General'
     moveBtn.onclick=()=>{
       threadPrefs[selectedThread]=curIsMini?'project':'mini'
@@ -549,22 +564,7 @@ function renderBoard(){
     feed.innerHTML='<div class="post-empty">No progress comments in this thread yet. Post a note below or run <b>/nightshift &lt;project&gt;</b> — everything is saved to <code>progress.md</code>.</div>'
     return
   }
-  let lastDay=''
-  for(const p of list){
-    const dl=dayLabel(p.time)
-    if(dl!==lastDay){
-      lastDay=dl
-      const sep=document.createElement('div')
-      sep.className='day-sep';sep.textContent=dl
-      feed.append(sep)
-    }
-    if(isCheckInPost(p)){
-      const slim=document.createElement('div')
-      slim.className='post-slim'
-      slim.innerHTML=`<img src="avatar${p.desk_index%6}.png" alt=""><span><b>${esc(p.role)}</b> ${esc(p.body)}</span><time title="${esc(formatDateTime(p.time))}">${formatShortTime(p.time)}</time>`
-      feed.append(slim)
-      continue
-    }
+  const makePostCard=p=>{
     const el=document.createElement('div')
     const dets=Array.isArray(p.details)?p.details:[]
     const imgs=Array.isArray(p.images)?p.images:[]
@@ -584,8 +584,13 @@ function renderBoard(){
       :''
     const mediaHtml=imgs.length?`<div class="post-media">${imgs.map(m=>`<img src="/api/media/${encodeURIComponent(m)}" alt="${esc(m)}" loading="lazy">`).join('')}</div>`:''
     const footHtml=hasDets?`<div class="post-foot"><span class="post-toggle">${esc(detLabel)} ${isOpen?'▴':'▾'}</span></div><div class="post-details">${detHtml}</div>`:''
-    el.innerHTML=`<div class="post-head">${avatar(p.desk_index)}<div class="post-author"><b>${esc(p.role)}</b>${tbadge}</div><div class="post-right"><span class="badge ${esc(p.status)}"><i></i>${esc(p.status)}</span><time title="${esc(formatDateTime(p.time))}">${formatShortTime(p.time)}</time></div></div><div class="post-body"></div>${mediaHtml}${footHtml}`
+    el.innerHTML=`<div class="post-head">${avatar(p.desk_index)}<div class="post-author"><b>${esc(p.role)}</b>${tbadge}</div><div class="post-right"><button type="button" class="pin-btn${p.pinned?' on':''}" title="${p.pinned?'Unpin':'Pin to top'}">${p.pinned?'★ Pinned':'☆ Pin'}</button><span class="badge ${esc(p.status)}"><i></i>${esc(p.status)}</span><time title="${esc(formatDateTime(p.time))}">${formatShortTime(p.time)}</time></div></div><div class="post-body"></div>${mediaHtml}${footHtml}`
     el.querySelector('.post-body').textContent=p.body
+    el.querySelector('.pin-btn').onclick=async e=>{
+      e.stopPropagation()
+      const r=await fetch('/api/board/pin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:p.id})})
+      if(r.ok)await loadBoard(true)
+    }
     el.querySelectorAll('.post-media img').forEach(img=>{
       img.onclick=e=>{
         e.stopPropagation()
@@ -604,7 +609,35 @@ function renderBoard(){
       el.onclick=toggle
       el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle()}}
     }
-    feed.append(el)
+    return el
+  }
+
+  const pinnedList=list.filter(p=>p.pinned)
+  if(pinnedList.length){
+    const pbox=document.createElement('div')
+    pbox.className='pinned-section'
+    pbox.innerHTML='<div class="pinned-label">★ Pinned</div>'
+    for(const p of pinnedList)pbox.append(makePostCard(p))
+    feed.append(pbox)
+  }
+
+  let lastDay=''
+  for(const p of list){
+    const dl=dayLabel(p.time)
+    if(dl!==lastDay){
+      lastDay=dl
+      const sep=document.createElement('div')
+      sep.className='day-sep';sep.textContent=dl
+      feed.append(sep)
+    }
+    if(isCheckInPost(p)){
+      const slim=document.createElement('div')
+      slim.className='post-slim'
+      slim.innerHTML=`<img src="avatar${p.desk_index%6}.png" alt=""><span><b>${esc(p.role)}</b> ${esc(p.body)}</span><time title="${esc(formatDateTime(p.time))}">${formatShortTime(p.time)}</time>`
+      feed.append(slim)
+      continue
+    }
+    feed.append(makePostCard(p))
   }
 }
 async function loadBoard(keepSelection=false){
@@ -657,6 +690,64 @@ $('set-active-thread').onclick=async()=>{
   const r=await fetch('/api/board/thread',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread:selectedThread})})
   if(r.ok)await loadBoard(true)
 }
+$('rename-thread').onclick=async()=>{
+  if(selectedThread==='__all__'||selectedThread==='General')return
+  const next=prompt('Rename thread:',selectedThread)
+  if(!next||!next.trim()||next.trim()===selectedThread)return
+  const r=await fetch('/api/board/thread/rename',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:selectedThread,to:next.trim()})})
+  const j=await r.json().catch(()=>({}))
+  if(r.ok&&j.ok){selectedThread=j.thread;await loadBoard(true)}
+}
+$('delete-thread').onclick=async()=>{
+  if(selectedThread==='__all__'||selectedThread==='General')return
+  if(!confirm(`Delete thread "#${selectedThread}" and its posts?`))return
+  const r=await fetch('/api/board/thread/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread:selectedThread})})
+  if(r.ok){selectedThread='General';await loadBoard(false)}
+}
+
+// Floating Read-Only Live Chat Drawer
+let lastChatRev=-1
+const showChatToggle=$('show-chat')
+showChatToggle.checked=localStorage.nightshiftChat!=='off'
+function applyChatPref(){
+  const on=showChatToggle.checked
+  $('hud-chat').hidden=!on
+  $('chat-sep').hidden=!on
+  if(!on)$('chat-drawer').hidden=true
+}
+showChatToggle.onchange=()=>{localStorage.nightshiftChat=showChatToggle.checked?'on':'off';applyChatPref()}
+applyChatPref()
+async function loadChat(){
+  try{
+    const r=await fetch('/api/chat')
+    const j=await r.json()
+    $('chat-thread').textContent=j.active_thread?`#${j.active_thread}`:''
+    const feed=$('chat-feed')
+    feed.replaceChildren()
+    const msgs=j.messages||[]
+    if(!msgs.length){
+      feed.innerHTML='<div class="post-empty">No live chat messages yet. Invoke <b>/nightshift</b> in Antigravity and start chatting — messages appear here live.</div>'
+      return
+    }
+    for(const m of msgs){
+      const el=document.createElement('div')
+      el.className='cmsg '+(m.sender==='user'?'user':'agent')
+      const meta=m.sender==='user'
+        ?`<span>You</span><time>${formatShortTime(m.time)}</time>`
+        :`<img src="avatar${m.desk_index%6}.png" alt=""><span>${esc(m.role)}</span><time>${formatShortTime(m.time)}</time>`
+      el.innerHTML=`<div class="cmsg-meta">${meta}</div><div class="cmsg-bubble"></div>`
+      el.querySelector('.cmsg-bubble').textContent=m.text
+      feed.append(el)
+    }
+    feed.scrollTop=feed.scrollHeight
+  }catch{}
+}
+$('hud-chat').onclick=async()=>{
+  const d=$('chat-drawer')
+  d.hidden=!d.hidden
+  if(!d.hidden)await loadChat()
+}
+$('chat-close').onclick=()=>{$('chat-drawer').hidden=true}
 $('copy-thread-md').onclick=async()=>{
   const list=selectedThread==='__all__'?boardPosts:boardPosts.filter(p=>(p.thread||'General')===selectedThread)
   const heading=selectedThread==='__all__'?'# Nightshift Club Progress Log':`# ${selectedThread} — Nightshift Progress`
@@ -770,6 +861,33 @@ const resting=quietSpots.map(([x,y],j)=>{
   node.onclick=()=>choose(floor()*6+j,true)
   return node
 })
+const scenes=[
+  [
+    ['Half an anpan','…Half an anpan?',1,'You keep the bigger half.'],
+    ['The answer is 42','…It’s 42.',1,'I’m still writing the question.'],
+    ['Dropped forms','…Dropped the forms.',3,'I’ve got the other end!']
+  ],[
+    ['Quiet afternoon','“A quiet afternoon…”',2,'Want me to fix that?'],
+    ['Rhyming minutes','Who edited my minutes?',2,'Now they rhyme!'],
+    ['Algebra help','Why are there letters in math?',0,'…Move x to the left.']
+  ],[
+    ['New poster','New poster. Mostly me.',4,'And who paid for it?'],
+    ['Live stream','Smile! We’re live!',1,'We’re in a meeting!'],
+    ['Auto roll call','I automated roll call.',4,'It marked you late.']
+  ],[
+    ['Both shifts','I’ll take both shifts!',1,'You already took three.'],
+    ['Warm-up lap','Warm-up lap, everyone!',5,'I’ll time you. From here.'],
+    ['Proofreading','Ume, are you free…?',1,'To proofread? Of course.']
+  ],[
+    ['Tiny question','Tan. One tiny question.',2,'I can explain the drone.'],
+    ['Lunch covered','Your lunch is covered.',0,'…Thank you.'],
+    ['No receipt','No receipt, no refund.',2,'What about a selfie?']
+  ],[
+    ['Five more minutes','Five more minutes…',3,'That was the whole meeting.'],
+    ['Promised seedling','I promised you a seedling.',0,'…You remembered.'],
+    ['Clubroom beetle','That’s a beetle, Tan.',2,'Then why is it in my code?']
+  ]
+]
 function refill(rows,last){
   const order=rows.map((_,i)=>i)
   for(let i=order.length-1;i>0;i--){
@@ -891,6 +1009,7 @@ async function sync(){
       data=JSON.parse(text);previous=text;online=true;draw()
       const rev=`${data.board_count||0}:${data.board_rev||0}`
       if($('board-dialog').open&&rev!==lastBoardCount){lastBoardCount=rev;loadBoard(true)}
+      if(!$('chat-drawer').hidden&&(data.chat_rev||0)!==lastChatRev){lastChatRev=data.chat_rev||0;loadChat()}
       if(typeof announce==='function')announce(old)
     }
   }catch{if(online){online=false;draw()}}
