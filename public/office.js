@@ -400,6 +400,18 @@ for(const id of ['settings','club-dialog','agent-dialog','board-dialog']){
 // Club Message Board (progress.md)
 let boardPosts=[],boardThreads=[],activeThread='General',selectedThread='General',boardFilter='all',boardTab='feed',lastBoardCount=-1
 const openPosts=new Set()
+let threadPrefs=(()=>{try{return JSON.parse(localStorage.nightshiftThreadPrefs||'{}')}catch{return {}}})()
+function saveThreadPrefs(){localStorage.nightshiftThreadPrefs=JSON.stringify(threadPrefs)}
+function isMiniThread(t){
+  if(!t||t.name==='General')return false
+  if(threadPrefs[t.name]==='mini')return true
+  if(threadPrefs[t.name]==='project')return false
+  if(t.name.toLowerCase().startsWith('general/'))return true
+  return (t.count||0)<=2&&t.name!==activeThread
+}
+function displayThreadName(name){
+  return name.toLowerCase().startsWith('general/')?name.slice(8):name
+}
 function populatePostAgents(){
   const sel=$('post-agent'),cur=sel.value
   sel.replaceChildren()
@@ -413,24 +425,49 @@ function populatePostAgents(){
 function renderThreads(){
   const list=$('thread-list')
   list.replaceChildren()
-  const addRow=(key,label,count,isActive)=>{
+  const addRow=(key,label,count,isActive,mini=false)=>{
     const b=document.createElement('button')
-    b.type='button';b.className='thread-item'+(selectedThread===key?' on':'')
+    b.type='button';b.className='thread-item'+(mini?' mini':'')+(selectedThread===key?' on':'')
     b.innerHTML=`<span class="tname">${isActive?'<i></i>':''}${esc(label)}</span><span class="tcount">${count}</span>`
     b.onclick=()=>{selectedThread=key;boardFilter='all';renderThreads();renderBoard()}
     list.append(b)
   }
   addRow('__all__','All threads',boardPosts.length,false)
-  for(const t of boardThreads){
+  const general=boardThreads.find(t=>t.name==='General')||{name:'General',count:0}
+  const minis=boardThreads.filter(t=>isMiniThread(t))
+  const projects=boardThreads.filter(t=>t.name!=='General'&&!isMiniThread(t))
+  addRow('General','# General',general.count,activeThread==='General')
+  for(const m of minis){
+    addRow(m.name,'↳ '+displayThreadName(m.name),m.count,m.name===activeThread,true)
+  }
+  for(const t of projects){
     addRow(t.name,'# '+t.name,t.count,t.name===activeThread)
   }
 }
 function renderBoard(){
   const inThread=selectedThread==='__all__'?boardPosts:boardPosts.filter(p=>(p.thread||'General')===selectedThread)
-  $('thread-title').textContent=selectedThread==='__all__'?'All threads':'# '+selectedThread
+  const curObj=boardThreads.find(t=>t.name===selectedThread)
+  const curIsMini=curObj?isMiniThread(curObj):false
+  $('thread-title').textContent=selectedThread==='__all__'?'All threads':curIsMini?`# General ↳ ${displayThreadName(selectedThread)}`:'# '+selectedThread
   const isAct=selectedThread!=='__all__'&&selectedThread===activeThread
   $('active-thread-badge').hidden=!isAct
   $('set-active-thread').hidden=selectedThread==='__all__'||isAct
+  let moveBtn=$('toggle-mini-thread')
+  if(!moveBtn){
+    moveBtn=document.createElement('button')
+    moveBtn.id='toggle-mini-thread';moveBtn.type='button';moveBtn.className='btn-ghost'
+    $('copy-thread-md').after(moveBtn)
+  }
+  if(selectedThread==='__all__'||selectedThread==='General'){
+    moveBtn.hidden=true
+  }else{
+    moveBtn.hidden=false
+    moveBtn.textContent=curIsMini?'Promote to project':'Move to #General'
+    moveBtn.onclick=()=>{
+      threadPrefs[selectedThread]=curIsMini?'project':'mini'
+      saveThreadPrefs();renderThreads();renderBoard()
+    }
+  }
 
   const filters=$('board-filters')
   filters.replaceChildren()
@@ -448,6 +485,23 @@ function renderBoard(){
 
   const feed=$('board-feed')
   feed.replaceChildren()
+  if(selectedThread==='General'){
+    const minis=boardThreads.filter(t=>isMiniThread(t))
+    if(minis.length){
+      const box=document.createElement('div')
+      box.className='mini-box'
+      box.innerHTML='<div class="mini-box-title">Mini-threads in #General</div><div class="mini-list"></div>'
+      const ml=box.querySelector('.mini-list')
+      for(const m of minis){
+        const btn=document.createElement('button')
+        btn.type='button';btn.className='mini-pill'
+        btn.innerHTML=`<span>↳ ${esc(displayThreadName(m.name))}</span><b>${m.count}</b>`
+        btn.onclick=()=>{selectedThread=m.name;boardFilter='all';renderThreads();renderBoard()}
+        ml.append(btn)
+      }
+      feed.append(box)
+    }
+  }
   const list=boardFilter==='all'?inThread:inThread.filter(p=>p.agent===boardFilter)
   if(!list.length){
     feed.innerHTML='<div class="post-empty">No progress comments in this thread yet. Post a note below or run <b>/nightshift &lt;project&gt;</b> — everything is saved to <code>progress.md</code>.</div>'
