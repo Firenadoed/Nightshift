@@ -189,7 +189,7 @@ function draw(){
   $('count').textContent=`${floorLabel} · ${count}/6 working`
   const bc=data.board_count||0
   $('board-count').textContent=String(bc)
-  $('board-tag').textContent=bc?`Club Board (${bc} posts)`:'Club Board (progress.md)'
+  $('board-tag').textContent=bc?`Club Board (${bc} ${bc===1?'post':'posts'})`:'Club Board (progress.md)'
 
   const a=agent(chosen),ev=a.events,d=desk(chosen)
   const sub=!sample&&a.label&&a.label!==d.name?` · ${d.name}`:` · ${d.id}`
@@ -219,8 +219,7 @@ function draw(){
   }
 
   const connState=sample?'#bba5ff':online?'#63e7bc':'#ffb363'
-  $('signal').textContent=sample?'Demo':online?'Live':'Offline'
-  $('signal').parentElement.style.setProperty('--state',connState)
+  $('signal').textContent=sample?'Demo · Connections':online?'Connections':'Offline · Connections'
   $('obj-connect').style.setProperty('--state',connState)
 
   const sk=data.connections?.skills||{}

@@ -12,15 +12,14 @@ svg{display:block}
 .hotspot{position:absolute;z-index:1;padding:0;border-radius:10px;border:1px solid transparent;transition:background .18s,border-color .18s}
 .hotspot:hover,.hotspot:focus-visible{background:#ffffff12;border-color:#bba5ff70}
 #obj-floor{left:11%;top:6%;width:38%;height:34%}
-#obj-connect{left:52%;top:8%;width:27%;height:31%}
+#obj-board{left:52%;top:8%;width:27%;height:31%}
 #obj-club{left:79.5%;top:26%;width:10.5%;height:20.5%}
 #obj-mode{left:2.8%;top:35.5%;width:6%;height:10.5%}
 #obj-recess{left:40.5%;top:79%;width:9%;height:10%}
-#obj-board{left:38%;top:41%;width:7.5%;height:9%}
 .obj-tag{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) scale(.96);opacity:0;pointer-events:none;background:#161525f2;color:#f7f6fc;border:1px solid #6e6594;border-radius:8px;padding:5px 10px;box-shadow:0 6px 18px #07061499;white-space:nowrap;font-size:clamp(10px,1.45cqw,13px);font-weight:600;gap:6px;z-index:8;transition:opacity .15s,transform .15s}
 .hotspot:hover .obj-tag,.hotspot:focus-visible .obj-tag,#world.show-hints .obj-tag{opacity:1;transform:translate(-50%,-50%) scale(1)}
-#obj-mode .obj-tag,#obj-recess .obj-tag,#obj-club .obj-tag,#obj-board .obj-tag{top:auto;bottom:106%;transform:translateX(-50%) scale(.96)}
-#obj-mode:hover .obj-tag,#obj-recess:hover .obj-tag,#obj-club:hover .obj-tag,#obj-board:hover .obj-tag,#world.show-hints #obj-mode .obj-tag,#world.show-hints #obj-recess .obj-tag,#world.show-hints #obj-club .obj-tag,#world.show-hints #obj-board .obj-tag{transform:translateX(-50%) scale(1)}
+#obj-mode .obj-tag,#obj-recess .obj-tag,#obj-club .obj-tag{top:auto;bottom:106%;transform:translateX(-50%) scale(.96)}
+#obj-mode:hover .obj-tag,#obj-recess:hover .obj-tag,#obj-club:hover .obj-tag,#world.show-hints #obj-mode .obj-tag,#world.show-hints #obj-recess .obj-tag,#world.show-hints #obj-club .obj-tag{transform:translateX(-50%) scale(1)}
 
 /* Minimal floating corner HUD */
 .hud{position:fixed;bottom:14px;z-index:10;gap:8px;background:#161624dd;backdrop-filter:blur(8px);border:1px solid var(--line);border-radius:11px;padding:5px 11px;box-shadow:0 8px 24px #06061270}
