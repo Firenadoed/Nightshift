@@ -78,6 +78,8 @@ i{display:inline-block;width:7px;height:7px;background:var(--state,var(--green))
 .walker:before{content:'';position:absolute;width:58%;height:12%;bottom:0;left:21%;border-radius:50%;background:#29182e5c}
 .walker.far:before{display:none}
 .walker .pose{position:absolute;inset:0;background:url(recess.png) 0 0/600% 800%;transform-origin:center bottom}
+.walker.quiet .pose{background:url(rest.png) var(--column) 0/600% 1600%;animation:quiet-loop var(--tempo,5s) steps(16,end) var(--delay,0s) infinite}
+@keyframes quiet-loop{0%{background-position-y:0%}100%{background-position-y:106.6667%}}
 .walker .tag{top:auto;bottom:100%;left:50%;font-size:clamp(9px,1.4cqw,12px);padding:3px 6px}
 .walker .joke{display:none}
 .walker.play .joke{display:block;position:absolute;bottom:103%;left:50%;transform:translateX(-50%);font-size:clamp(10px,1.55cqw,14px);white-space:nowrap;padding:4px 9px;border:1px solid #46314a;border-radius:8px;background:#fff1d8;color:#352836;font-weight:700;box-shadow:0 2px 0 #30203650}
