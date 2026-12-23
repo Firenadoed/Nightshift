@@ -7,7 +7,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     log.parent.mkdir(parents=True)
     log.write_text('{"type":"USER_INPUT","content":"unread"}\n')
     club=Path(tmp)/'club.md'
-    server=subprocess.Popen(['Nightshift.exe','--no-open'],env=dict(os.environ,NIGHTSHIFT_BRAIN=tmp,NIGHTSHIFT_CLUB=str(club),NIGHTSHIFT_PORT='5176'))
+    bin_path=os.environ.get('NIGHTSHIFT_BIN') or ('target/release/nightshift.exe' if Path('target/release/nightshift.exe').exists() else 'Nightshift.exe')
+    server=subprocess.Popen([bin_path,'--no-open'],env=dict(os.environ,NIGHTSHIFT_BRAIN=tmp,NIGHTSHIFT_CLUB=str(club),NIGHTSHIFT_PORT='5176'))
     try:
         browser=pw.chromium.launch(channel='msedge')
         t=browser.new_page(viewport={'width':1366,'height':768})
@@ -21,18 +22,20 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             f.write('{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"write_file","args":"ignored_file"}]}\n')
         t.wait_for_timeout(1800)
         assert t.evaluate('data.office.lead.events.length')==0
-        # Demo mode + recess check
-        t.locator('#demo').click()
+        # Clock toggles Demo mode; take Preview.png of full-room clubroom
+        t.locator('#obj-mode').click()
         t.wait_for_selector('.walker.play',timeout=15000)
         t.screenshot(path='Preview.png')
-        t.locator('#live').click()
-        t.locator('#breaks').click()
+        # Clock back to Live; Cat toggles Recess off & on
+        t.locator('#obj-mode').click()
+        t.locator('#obj-recess').click()
         assert t.locator('.walker').count()==0
-        t.locator('#breaks').click()
+        t.locator('#obj-recess').click()
         # Opt in via /nightshift
         with log.open('a') as f:
             f.write('{"type":"USER_INPUT","content":"/nightshift check related literature"}\n')
             f.write('{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"write_file","args":"private_file"}]}\n')
+        t.locator('#world .seat').nth(0).click()
         t.wait_for_function("document.getElementById('task').innerText==='Editing a file'")
         assert 'private_file' not in t.evaluate('JSON.stringify(data)')
         # Direct API status for a club role desk (rrl)
@@ -40,19 +43,25 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         assert r.status==204
         t.locator('#next').click()
         t.wait_for_function("document.getElementById('task').innerText==='Searching RRL papers'")
-        # Club roster dialog loads club.md
-        t.locator('#club-btn').click()
+        t.locator('#agent-close').click()
+        # Bulletin board opens Club Roster (club.md)
+        t.locator('#obj-club').click()
         t.wait_for_function("document.getElementById('club-md').value.includes('RRL Searcher')")
         t.locator('#club-close').click()
-        # Floor navigation + zoom + mobile layout
-        t.locator('#up').click();t.locator('#plus').click()
-        assert t.locator('#floorName').inner_text()=='Lab annex'
+        # Chalkboard opens Connections
+        t.locator('#obj-connect').click()
+        assert t.locator('#settings').evaluate('el=>el.open')
+        t.locator('#close').click()
+        # Window switches Floor 1 -> Floor 2; zoom works
+        t.locator('#obj-floor').click()
+        assert 'Lab annex' in t.locator('#count').inner_text()
+        t.locator('#plus').click()
         assert t.locator('#reset').inner_text()=='125%'
         t.set_viewport_size({'width':390,'height':844})
         t.locator('#reset').click()
         assert t.evaluate('document.documentElement.scrollWidth<=390')
         assert not errors,errors
         browser.close()
-        print('PASS: opt-in /nightshift, club.md roster, redaction, movement, controls, mobile')
+        print('PASS: full-room hotspots, opt-in /nightshift, club.md roster, redaction, movement, mobile')
     finally:
         server.terminate();server.wait()

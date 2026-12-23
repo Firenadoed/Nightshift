@@ -1,30 +1,38 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Nightshift · Agent clubroom</title><link rel="icon" href="avatar0.png"><link rel="stylesheet" href="office.css"></head>
+<title>Nightshift · Research clubroom</title><link rel="icon" href="avatar0.png"><link rel="stylesheet" href="office.css"></head>
 <body>
-<header><div class="brand"><svg viewBox="0 0 36 36" width="37" fill="none"><path d="M18 3 33 11 18 19 3 11Z" fill="#c5b4ff"/><path d="m3 15 15 8 15-8v6l-15 8-15-8Z" fill="#8774ec"/><path d="m3 24 15 8 15-8" stroke="#70ebc7" stroke-width="3"/></svg>Nightshift</div><span class="crumb">/　 Research clubroom</span>
-<div class="right"><div class="switch"><button id="live">Live</button><button id="demo">Demo</button></div><button id="club-btn" aria-label="Club Roster"><span data-icon="edit"></span> Club Roster</button><button id="connect" aria-label="Connections"><span data-icon="plug"></span> Connections</button></div></header>
-<main>
-<section class="panel map">
-<div class="bar"><h1><span data-icon="building"></span> <span id="floorName"></span></h1><div class="nav"><button id="down" aria-label="Previous floor">‹</button><span id="floor"></span><button id="up" aria-label="Next floor">›</button></div></div>
-<div id="viewport"><div id="world"></div></div>
-<div class="bar bottom"><span class="connection"><i></i><span id="signal"></span></span><div class="right"><button id="breaks" aria-pressed="true" title="Toggle idle activities">Recess on</button><div class="nav"><button id="minus" aria-label="Zoom out">−</button><button id="reset" title="Reset zoom">100%</button><button id="plus" aria-label="Zoom in">+</button></div></div></div>
-</section>
-<aside class="panel"><div class="bar"><h2>Agent details</h2><div class="nav"><button id="prev" aria-label="Previous agent">‹</button><button id="next" aria-label="Next agent">›</button></div></div>
-<div id="details"></div></aside>
-<section class="panel team"><div class="bar"><h2><span data-icon="team"></span> Team roster</h2><span id="count"></span></div><div id="roster"></div></section>
+<main class="stage">
+  <div id="viewport">
+    <div id="world">
+      <button class="hotspot" id="obj-floor" aria-label="Switch floor"><span class="obj-tag" id="floor-tag">Floor 1 · Research club</span></button>
+      <button class="hotspot" id="obj-connect" aria-label="Connections"><span class="obj-tag"><i></i>Connections</span></button>
+      <button class="hotspot" id="obj-club" aria-label="Club Roster"><span class="obj-tag">Club Roster</span></button>
+      <button class="hotspot" id="obj-mode" aria-label="Toggle Live or Demo"><span class="obj-tag" id="mode-tag">Live</span></button>
+      <button class="hotspot" id="obj-recess" aria-label="Toggle Recess"><span class="obj-tag" id="recess-tag">Recess on</span></button>
+    </div>
+  </div>
+  <div class="hud left"><span class="connection"><i></i><span id="signal"></span></span><span class="sep">·</span><span id="count"></span></div>
+  <div class="hud right"><button id="hints" aria-pressed="false" title="Show room object labels">?</button><div class="nav"><button id="minus" aria-label="Zoom out">−</button><button id="reset" title="Reset zoom">100%</button><button id="plus" aria-label="Zoom in">+</button></div></div>
 </main>
-<footer><span>Nightshift &nbsp; / &nbsp; Local workspace</span><span id="clock"></span></footer>
+
+<dialog id="agent-dialog">
+  <div class="bar"><h2>Agent details</h2><div class="nav"><button id="prev" aria-label="Previous agent">‹</button><button id="next" aria-label="Next agent">›</button><button id="agent-close" aria-label="Close">×</button></div></div>
+  <div id="details"></div>
+</dialog>
+
 <dialog id="settings"><div class="bar"><h2>Connections</h2><button id="close" aria-label="Close">×</button></div><article>
 <h3>/nightshift Skill &amp; Command</h3><p id="skills-status"></p><p><button id="sync-skills" class="btn-primary">Sync /nightshift</button> <button id="disconnect-sessions" class="btn-ghost">Disconnect active sessions</button></p><p id="sync-action"></p><p>Harnesses never auto-connect. Run <b>/nightshift</b> in Antigravity or OpenCode to opt a session into the club.</p>
 <h3>Antigravity</h3><p id="ag"></p><p>Sessions that invoke <b>/nightshift</b> take Desk 01 (Club Lead), and spawned subagents automatically take matching desks from your <code>club.md</code> roster.</p>
 <h3>OpenCode</h3><p id="oc"></p><p><button id="oc-connect" class="btn-ghost">Connect OpenCode</button> <button id="oc-disconnect" class="btn-ghost">Disconnect</button></p><p id="oc-action"></p><p>After installing the plugin, run <b>/reload</b> in OpenCode. Events only stream after you run <b>/nightshift</b> in a session.</p>
 <h3>Other harnesses</h3><p>POST JSON to <code>/api/status</code> with any desk ID from your <code>club.md</code> roster (<code>{"agent":"rrl","status":"working","message":"Searching papers"}</code>).</p>
 </article></dialog>
+
 <dialog id="club-dialog"><div class="bar"><h2>Club Roster (club.md)</h2><button id="club-close" aria-label="Close">×</button></div><article class="club-editor">
 <p class="club-hint">Edit the club members, desk IDs, keywords, and jobs below. Saving updates all 12 desks live and syncs <code>/nightshift</code> to Antigravity and OpenCode.</p>
 <p class="club-path" id="club-path"></p>
 <textarea id="club-md" spellcheck="false"></textarea>
 <div class="club-actions"><button id="club-save" class="btn-primary">Save &amp; Sync /nightshift</button><button id="club-reset" class="btn-ghost">Reset default</button><span id="club-status"></span></div>
 </article></dialog>
+
 <script src="office.js"></script></body></html>
