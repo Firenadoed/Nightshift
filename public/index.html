@@ -10,9 +10,10 @@
       <button class="hotspot" id="obj-club" aria-label="Club Roster"><span class="obj-tag">Club Roster</span></button>
       <button class="hotspot" id="obj-mode" aria-label="Toggle Live or Demo"><span class="obj-tag" id="mode-tag">Live</span></button>
       <button class="hotspot" id="obj-recess" aria-label="Toggle Recess"><span class="obj-tag" id="recess-tag">Recess on</span></button>
+      <button class="hotspot" id="obj-board" aria-label="Club Message Board"><span class="obj-tag" id="board-tag">Club Board</span></button>
     </div>
   </div>
-  <div class="hud left"><span class="connection"><i></i><span id="signal"></span></span><span class="sep">·</span><span id="count"></span></div>
+  <div class="hud left"><span class="connection"><i></i><span id="signal"></span></span><span class="sep">·</span><span id="count"></span><span class="sep">·</span><button id="hud-board" class="hud-link" type="button">Board <b id="board-count">0</b></button></div>
   <div class="hud right"><button id="hints" aria-pressed="false" title="Show room object labels">?</button><div class="nav"><button id="minus" aria-label="Zoom out">−</button><button id="reset" title="Reset zoom">100%</button><button id="plus" aria-label="Zoom in">+</button></div></div>
 </main>
 
@@ -23,7 +24,10 @@
 
 <dialog id="settings"><div class="bar"><h2>Connections</h2><button id="close" aria-label="Close">×</button></div><article>
 <label><input type="checkbox" id="work-talk"> Say what I’m working on</label>
-<p>Characters describe new activity locally using available task titles and tool labels. No AI calls.</p>
+<p>Characters describe new activity using available task titles and tool labels. Dialogue stays on this PC.</p>
+<label><input type="checkbox" id="local-voice"> Use SmolLM2 for character phrasing</label>
+<p id="voice-state"></p><button id="voice-test" class="btn-ghost">Try sample dialogue</button>
+<p id="voice-result" aria-live="polite"></p>
 <h3>/nightshift Skill &amp; Command</h3><p id="skills-status"></p><p><button id="sync-skills" class="btn-primary">Sync /nightshift</button> <button id="disconnect-sessions" class="btn-ghost">Disconnect active sessions</button></p><p id="sync-action"></p><p>Harnesses never auto-connect. Run <b>/nightshift</b> in Antigravity or OpenCode to opt a session into the club.</p>
 <h3>Antigravity</h3><p id="ag"></p><p>Sessions that invoke <b>/nightshift</b> take Desk 01 (Club Lead), and spawned subagents automatically take matching desks from your <code>club.md</code> roster.</p>
 <h3>OpenCode</h3><p id="oc"></p><p><button id="oc-connect" class="btn-ghost">Connect OpenCode</button> <button id="oc-disconnect" class="btn-ghost">Disconnect</button></p><p id="oc-action"></p><p>After installing the plugin, run <b>/reload</b> in OpenCode. Events only stream after you run <b>/nightshift</b> in a session.</p>
@@ -41,6 +45,24 @@
   <textarea id="club-md" spellcheck="false"></textarea>
 </div>
 <div class="club-actions"><button id="club-save" class="btn-primary">Save &amp; Sync /nightshift</button><button id="club-reset" class="btn-ghost">Reset default</button><span id="club-status"></span></div>
+</article></dialog>
+
+<dialog id="board-dialog"><div class="bar"><h2>Club Message Board</h2><div class="bar-right"><div class="switch"><button id="btab-feed" class="on" type="button">Board</button><button id="btab-raw" type="button">progress.md</button></div><button id="board-close" aria-label="Close">×</button></div></div><article class="board-wrap">
+<div id="board-view">
+  <div id="board-filters" class="board-filters"></div>
+  <div id="board-feed" class="board-feed"></div>
+  <form id="board-form" class="board-form">
+    <select id="post-agent" aria-label="Member"></select>
+    <select id="post-status" aria-label="Status"><option value="note">Note</option><option value="working">Working</option><option value="done">Done</option><option value="blocked">Blocked</option></select>
+    <input id="post-body" type="text" placeholder="Post a progress update or comment to progress.md…" autocomplete="off">
+    <button type="submit" class="btn-primary">Post</button>
+  </form>
+</div>
+<div id="board-raw" hidden>
+  <p class="club-path" id="board-path"></p>
+  <textarea id="board-md" readonly spellcheck="false"></textarea>
+  <div class="club-actions"><button id="board-copy" class="btn-primary" type="button">Copy Markdown</button><button id="board-clear" class="btn-ghost" type="button">Clear log</button><span id="board-status"></span></div>
+</div>
 </article></dialog>
 
 <script src="office.js"></script></body></html>

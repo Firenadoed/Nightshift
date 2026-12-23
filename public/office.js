@@ -48,7 +48,7 @@ const avatar=i=>`<img class="portrait" src="avatar${i%6}.png" alt="">`
 const format=t=>new Date(t).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',second:'2-digit'})
 
 // Only use displayed task titles and known action labels, never tool arguments.
-function workLine(a){
+function workLine(a,facts={}){
   if(a.status!=='working')return ''
   const e=a.events.find(event=>event.text!=='Tool call returned')
   if(!e||e.status!=='working')return ''
@@ -56,8 +56,8 @@ function workLine(a){
   const actions=[
     [/^(editing|writing|patching)\b/i,'editing project files'],
     [/^(reading a web|browsing the web)/i,'checking web pages'],
-    [/^reading\b/i,'reading project files'],
     [/^(searching|finding|reviewing|reading).*\b(papers|literature|rrl|studies)\b/i,'looking through research papers'],
+    [/^reading\b/i,'reading project files'],
     [/^searching online/i,'searching the web'],
     [/^(searching|finding files|looking for)/i,'searching the project'],
     [/^(running|terminal:).*\b(tests?|pytest|vitest|testing)\b/i,'running tests'],
@@ -69,12 +69,35 @@ function workLine(a){
   ]
   const goal=e.goal||(/^Step: /.test(text)?text.slice(6):'')
   const method=text===goal?'':actions.find(([pattern])=>pattern.test(text))?.[1]
-  if(goal)return `I’m working on “${trim(goal,54)}”${method?' by '+method:''}.`
+  facts.goal=trim(goal,54)
+  facts.method=method||''
+  if(goal)return `I’m working on “${facts.goal}”${method?' by '+method:''}.`
   if(method)return `I’m ${method}.`
   if(/^command exited with code -?[1-9]/i.test(text))return 'My command returned an error.'
   return ''
 }
 const talk=$('work-talk')
+const voice=$('local-voice')
+voice.checked=localStorage.nightshiftVoice!=='off'
+voice.onchange=()=>{localStorage.nightshiftVoice=voice.checked?'on':'off'}
+const memory=new Map()
+async function phrase(seat,facts,key){
+  if(!voice.checked||!data.connections?.local_voice||(!facts.goal&&!facts.method))return ''
+  try{
+    const response=await fetch('/api/voice',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({seat,...facts,previous:memory.get(key)?.line}),signal:AbortSignal.timeout(9000)})
+    return (await response.json()).line||''
+  }catch{return ''}
+}
+$('voice-test').onclick=async()=>{
+  const button=$('voice-test'),out=$('voice-result'),j=chosen%6
+  button.disabled=true
+  out.textContent='Preparing sample…'
+  const line=await phrase(j,{goal:'Literature review',method:'looking through research papers'},'sample')
+  if(line)memory.set('sample',{line})
+  out.textContent=`${line?'SmolLM2':'Template'} · ${shortName(j)}: ${line||'I’m working on “Literature review” by looking through research papers.'}`
+  button.disabled=false
+}
 talk.checked=localStorage.nightshiftTalk!=='off'
 const speech=document.createElement('span')
 speech.className='reply work-speech'
@@ -83,18 +106,23 @@ talk.onchange=()=>{
   localStorage.nightshiftTalk=talk.checked?'on':'off'
   if(!talk.checked)speech.remove()
 }
-function announce(old){
+async function announce(old){
   if(!talk.checked||sample||document.hidden||!old.office)return
   const now=Date.now()
   for(let j=0;j<6;j++){
     const i=floor()*6+j,a=agent(i),latest=a.events[0]
     const prior=old.office[desk(i).id]?.events[0]
     if(!latest||now-latest.time>15000||prior?.time===latest.time&&prior.text===latest.text)continue
-    const line=workLine(a)
-    if(!line||now-lastSpoken<4000||lastLine===j+line&&now-lastSpoken<20000)continue
+    const facts={},line=workLine(a,facts),key=desk(i).id
+    if(!line||now-lastSpoken<5000||lastLine===j+line&&now-lastSpoken<30000)continue
     lastLine=j+line;lastSpoken=now
-    speech.textContent=shortName(j)+': '+line
-    speech.dataset.desk=desk(i).id
+    const useModel=now-(memory.get(key)?.time||0)>=30000
+    const generated=useModel?await phrase(j,facts,key):''
+    if(useModel)memory.set(key,{time:now,line:generated})
+    if(!talk.checked||sample||document.hidden||!online||lastSpoken!==now||
+       Math.floor(i/6)!==floor()||desk(i).id!==key||workLine(agent(i))!==line) return
+    speech.textContent=shortName(j)+': '+(voice.checked&&generated||line)
+    speech.dataset.desk=key
     seatNodes[j].node.append(speech)
     clearTimeout(speechTimer)
     speechTimer=setTimeout(()=>speech.remove(),6500)
@@ -150,6 +178,9 @@ function draw(){
     count+=Number(a.status==='working')
   }
   $('count').textContent=`${floorLabel} · ${count}/6 working`
+  const bc=data.board_count||0
+  $('board-count').textContent=String(bc)
+  $('board-tag').textContent=bc?`Club Board (${bc} posts)`:'Club Board (progress.md)'
 
   const a=agent(chosen),ev=a.events,d=desk(chosen)
   const sub=!sample&&a.label&&a.label!==d.name?` · ${d.name}`:` · ${d.id}`
@@ -184,6 +215,8 @@ function draw(){
   $('obj-connect').style.setProperty('--state',connState)
 
   const sk=data.connections?.skills||{}
+  voice.disabled=!data.connections?.local_voice
+  $('voice-state').textContent=voice.disabled?'Template mode · local model not installed':'Local CPU · SmolLM2 135M · templates available as fallback'
   $('skills-status').textContent=`Antigravity skill: ${sk.antigravity?'synced':'not synced'} · OpenCode command: ${sk.opencode?'synced':'not synced'}`
   const opted=data.connections?.opted_in||0
   $('ag').textContent=opted?`${opted} session${opted===1?'':'s'} connected via /nightshift`:(data.connections?.folders?`Standby (${data.connections.folders} local transcripts; waiting for /nightshift)`:'Waiting for /nightshift in Antigravity')
@@ -313,10 +346,100 @@ $('hints').onclick=()=>{
 $('close').onclick=()=>$('settings').close()
 $('club-close').onclick=()=>$('club-dialog').close()
 $('agent-close').onclick=()=>$('agent-dialog').close()
+$('board-close').onclick=()=>$('board-dialog').close()
 $('prev').onclick=()=>choose(6*floor()+(chosen+5)%6,true)
 $('next').onclick=()=>choose(6*floor()+(chosen+1)%6,true)
-for(const id of ['settings','club-dialog','agent-dialog']){
+for(const id of ['settings','club-dialog','agent-dialog','board-dialog']){
   $(id).onclick=e=>{if(e.target===$(id))$(id).close()}
+}
+
+// Club Message Board (progress.md)
+let boardPosts=[],boardFilter='all',boardTab='feed',lastBoardCount=-1
+function populatePostAgents(){
+  const sel=$('post-agent'),cur=sel.value
+  sel.replaceChildren()
+  for(const d of rosterList()){
+    const opt=document.createElement('option')
+    opt.value=d.id;opt.textContent=`${d.name} (${d.id})`
+    sel.append(opt)
+  }
+  if(cur&&[...sel.options].some(o=>o.value===cur))sel.value=cur
+}
+function renderBoard(){
+  const filters=$('board-filters')
+  filters.replaceChildren()
+  const makeChip=(key,label,img)=>{
+    const b=document.createElement('button')
+    b.type='button';b.className='chip'+(boardFilter===key?' on':'')
+    b.innerHTML=(img?`<img src="${img}" alt="">`:'')+esc(label)
+    b.onclick=()=>{boardFilter=key;renderBoard()}
+    filters.append(b)
+  }
+  makeChip('all',`All (${boardPosts.length})`)
+  const seen=new Map()
+  for(const p of boardPosts){if(!seen.has(p.agent))seen.set(p.agent,p)}
+  for(const [id,p] of seen){makeChip(id,p.role,`avatar${p.desk_index%6}.png`)}
+
+  const feed=$('board-feed')
+  feed.replaceChildren()
+  const list=boardFilter==='all'?boardPosts:boardPosts.filter(p=>p.agent===boardFilter)
+  if(!list.length){
+    feed.innerHTML='<div class="post-empty">No progress comments yet. Invoke <b>/nightshift</b> or post a note below — everything is saved to <code>progress.md</code>.</div>'
+    return
+  }
+  for(const p of list){
+    const el=document.createElement('div')
+    el.className='post'
+    el.innerHTML=`<div class="post-head">${avatar(p.desk_index)}<div class="post-author"><b>${esc(p.role)}</b><span class="meta">Desk ${pad(p.desk_index+1)} · ${esc(p.agent)}</span></div><div class="post-right"><span class="badge ${esc(p.status)}"><i></i>${esc(p.status)}</span><time>${format(p.time)}</time></div></div><div class="post-body"></div>`
+    el.querySelector('.post-body').textContent=p.body
+    feed.append(el)
+  }
+}
+async function loadBoard(){
+  try{
+    const r=await fetch('/api/board')
+    const j=await r.json()
+    boardPosts=j.posts||[]
+    $('board-path').textContent=j.path||''
+    $('board-md').value=j.markdown||''
+    populatePostAgents()
+    renderBoard()
+  }catch{}
+}
+function setBoardTab(tab){
+  boardTab=tab
+  $('btab-feed').classList.toggle('on',tab==='feed')
+  $('btab-raw').classList.toggle('on',tab==='raw')
+  $('board-view').hidden=tab!=='feed'
+  $('board-raw').hidden=tab!=='raw'
+}
+$('btab-feed').onclick=()=>setBoardTab('feed')
+$('btab-raw').onclick=()=>setBoardTab('raw')
+async function openBoard(){
+  setBoardTab('feed')
+  $('board-status').textContent=''
+  $('board-dialog').showModal()
+  await loadBoard()
+}
+$('obj-board').onclick=openBoard
+$('hud-board').onclick=openBoard
+$('board-form').onsubmit=async e=>{
+  e.preventDefault()
+  const input=$('post-body'),body=input.value.trim()
+  if(!body)return
+  input.disabled=true
+  try{
+    const r=await fetch('/api/board',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent:$('post-agent').value,status:$('post-status').value,body})})
+    if(r.ok){input.value='';await loadBoard()}
+  }finally{input.disabled=false;input.focus()}
+}
+$('board-copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText($('board-md').value);$('board-status').textContent='Copied progress.md to clipboard.'}
+  catch{$('board-status').textContent='Select and copy from the box above.'}
+}
+$('board-clear').onclick=async()=>{
+  const r=await fetch('/api/board/clear',{method:'POST'})
+  if(r.ok){$('board-status').textContent='Cleared progress.md.';await loadBoard()}
 }
 
 // Zoom & pan
@@ -379,7 +502,7 @@ async function connector(endpoint,button){
 $('oc-connect').onclick=()=>connector('/api/connect','oc-connect')
 $('oc-disconnect').onclick=()=>connector('/api/disconnect','oc-disconnect')
 document.onkeydown=e=>{
-  if($('settings').open||$('club-dialog').open)return
+  if($('settings').open||$('club-dialog').open||$('board-dialog').open)return
   if(e.key==='ArrowRight')choose(6*floor()+(chosen+1)%6,$('agent-dialog').open)
   if(e.key==='ArrowLeft')choose(6*floor()+(chosen+5)%6,$('agent-dialog').open)
 }
@@ -496,7 +619,8 @@ async function sync(){
     if(text!==previous||!online){
       const old=data
       data=JSON.parse(text);previous=text;online=true;draw()
-      announce(old)
+      if($('board-dialog').open&&(data.board_count||0)!==lastBoardCount){lastBoardCount=data.board_count||0;loadBoard()}
+      if(typeof announce==='function')announce(old)
     }
   }catch{if(online){online=false;draw()}}
   setTimeout(sync,1100)

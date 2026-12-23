@@ -11,6 +11,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tiny_http::{Header, Method, Request, Response, Server};
+mod voice;
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
@@ -49,7 +50,9 @@ As the **Club Lead** (`lead`), break complex research tasks into focused jobs an
 2. **Use the exact member Name or ID as the subagent `Role`** (e.g. `RRL Searcher`, `Experimenter`, `Verifier`, `Peer Reviewer`). Nightshift matches subagents to their desks automatically.
 3. **In Antigravity:** Invoking `/nightshift` connects this session automatically; spawned subagents appear at their desks with no extra API calls needed.
 4. **In OpenCode:** First opt this session in by posting `{"harness":"opencode"}` to `POST http://127.0.0.1:5174/api/session/connect`, then post member updates to `POST http://127.0.0.1:5174/api/status`.
-5. **Other harnesses:** Report desk updates via `POST http://127.0.0.1:5174/api/status` with JSON `{"agent":"<id>","status":"working|idle|blocked|done","message":"<short task>"}` when a member starts (`working`), gets stuck (`blocked`), or finishes (`done`).
+5. **Post progress comments to the Club Message Board (`progress.md`):** Whenever a member finishes a job, finds key results, or hits a blocker, post a concise summary to `POST http://127.0.0.1:5174/api/board` with JSON:
+   `{"agent":"<id>","status":"done|working|blocked|note","body":"<what you did and found>"}`
+6. **Other harnesses:** Report desk updates via `POST http://127.0.0.1:5174/api/status` with JSON `{"agent":"<id>","status":"working|idle|blocked|done","message":"<short task>"}` when a member starts (`working`), gets stuck (`blocked`), or finishes (`done`).
 "#;
 
 #[derive(Clone)]
@@ -71,9 +74,36 @@ impl DeskSpec {
     }
 }
 
+#[derive(Clone)]
+struct BoardPost {
+    id: u64,
+    time: u64,
+    desk_index: usize,
+    agent: String,
+    role: String,
+    status: String,
+    body: String,
+}
+
+impl BoardPost {
+    fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "time": self.time,
+            "desk_index": self.desk_index,
+            "agent": self.agent,
+            "role": self.role,
+            "status": self.status,
+            "body": self.body,
+        })
+    }
+}
+
 struct AppState {
     roster: Vec<DeskSpec>,
     office: Map<String, Value>,
+    board: Vec<BoardPost>,
+    next_post_id: u64,
     opencode_active: bool,
     folders: usize,
     opted_in: usize,
@@ -81,19 +111,107 @@ struct AppState {
 }
 
 impl AppState {
-    fn new(roster: Vec<DeskSpec>) -> Self {
+    fn new(roster: Vec<DeskSpec>, board: Vec<BoardPost>) -> Self {
         let mut office = Map::new();
         for d in &roster {
             office.insert(d.id.clone(), json!({"events": [], "status": "idle"}));
         }
+        let next_post_id = board.iter().map(|p| p.id).max().unwrap_or(0) + 1;
         Self {
             roster,
             office,
+            board,
+            next_post_id,
             opencode_active: false,
             folders: 0,
             opted_in: 0,
             generation: 0,
         }
+    }
+
+    fn desk_index_of(&self, id: &str) -> usize {
+        self.roster
+            .iter()
+            .position(|d| d.id == id)
+            .unwrap_or(0)
+    }
+
+    fn role_name_for(&self, id: &str) -> String {
+        if let Some(lbl) = self
+            .office
+            .get(id)
+            .and_then(|v| v["label"].as_str())
+            .filter(|s| !s.is_empty())
+        {
+            return lbl.to_string();
+        }
+        self.roster
+            .iter()
+            .find(|d| d.id == id)
+            .map(|d| d.name.clone())
+            .unwrap_or_else(|| id.to_string())
+    }
+
+    fn add_board_post(
+        &mut self,
+        agent: &str,
+        role_override: Option<&str>,
+        status: &str,
+        body: &str,
+    ) -> BoardPost {
+        let clean_body: String = body.trim().chars().take(2000).collect();
+        let desk_index = self.desk_index_of(agent);
+        let role = role_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(60).collect())
+            .unwrap_or_else(|| self.role_name_for(agent));
+        let post = BoardPost {
+            id: self.next_post_id,
+            time: now(),
+            desk_index,
+            agent: agent.to_string(),
+            role,
+            status: status.to_string(),
+            body: clean_body,
+        };
+        self.next_post_id += 1;
+        self.board.insert(0, post.clone());
+        self.board.truncate(200);
+        append_progress_md(&post);
+        post
+    }
+
+    fn maybe_log_milestone(&mut self, id: &str, status: &str, text: &str) {
+        let t = text.trim();
+        if t.is_empty() {
+            return;
+        }
+        let noisy = matches!(
+            t,
+            "Reading project context"
+                | "Searching the project"
+                | "Calling a tool"
+                | "Using a tool"
+                | "Tool call returned"
+                | "No recent signal"
+                | "Response recorded"
+                | "New turn started"
+                | "Turn finished"
+                | "Received a new request"
+                | "Started subagent task"
+        );
+        if noisy {
+            return;
+        }
+        if self
+            .board
+            .first()
+            .is_some_and(|p| p.agent == id && p.body == t && now().saturating_sub(p.time) < 15_000)
+        {
+            return;
+        }
+        self.add_board_post(id, None, status, t);
     }
 
     fn lead_id(&self) -> String {
@@ -132,6 +250,7 @@ impl AppState {
             );
             history.truncate(40);
         }
+        self.maybe_log_milestone(id, status, text);
     }
 
     fn set_label(&mut self, id: &str, label: Option<&str>) {
@@ -156,7 +275,9 @@ impl AppState {
         json!({
             "office": self.office,
             "roster": self.roster.iter().map(DeskSpec::to_json).collect::<Vec<_>>(),
+            "board_count": self.board.len(),
             "connections": {
+                "local_voice": voice::installed(),
                 "folders": self.folders,
                 "opted_in": self.opted_in,
                 "plugin": plugin_path().is_file(),
@@ -206,6 +327,149 @@ fn club_path() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(xdg_config_dir)
         .join("Nightshift/club.md")
+}
+
+fn progress_path() -> PathBuf {
+    if let Some(p) = env::var_os("NIGHTSHIFT_PROGRESS") {
+        return PathBuf::from(p);
+    }
+    env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(xdg_config_dir)
+        .join("Nightshift/progress.md")
+}
+
+fn format_utc(ms: u64) -> String {
+    let secs = (ms / 1000) as i64;
+    let days = secs.div_euclid(86400);
+    let rem = secs.rem_euclid(86400);
+    let (h, m, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    // Civil date from Unix days (Howard Hinnant algorithm)
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+    let yr = if mo <= 2 { y + 1 } else { y };
+    format!("{yr:04}-{mo:02}-{d:02} {h:02}:{m:02}:{s:02} UTC")
+}
+
+fn render_post_md(post: &BoardPost) -> String {
+    let desk_num = format!("{:02}", post.desk_index + 1);
+    format!(
+        "\n---\n<!-- ns:time={};desk={};agent={};status={} -->\n### {} (`{}` · Desk {} · {}) — {}\n\n{}\n",
+        post.time,
+        post.desk_index,
+        post.agent,
+        post.status,
+        post.role,
+        post.agent,
+        desk_num,
+        post.status,
+        format_utc(post.time),
+        post.body
+    )
+}
+
+fn ensure_progress_md() {
+    let path = progress_path();
+    if !path.is_file() {
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(
+            &path,
+            "# Nightshift Club Progress Log\n\nLive record of work and comments posted by club members.\n",
+        );
+    }
+}
+
+fn append_progress_md(post: &BoardPost) {
+    ensure_progress_md();
+    let path = progress_path();
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
+        use std::io::Write;
+        let _ = f.write_all(render_post_md(post).as_bytes());
+    }
+}
+
+fn load_progress_board() -> Vec<BoardPost> {
+    ensure_progress_md();
+    let Ok(md) = fs::read_to_string(progress_path()) else {
+        return Vec::new();
+    };
+    let mut posts = Vec::new();
+    let mut id = 1u64;
+    let mut cur_meta: Option<(u64, usize, String, String)> = None;
+    let mut cur_role = String::new();
+    let mut cur_body: Vec<String> = Vec::new();
+    let flush = |posts: &mut Vec<BoardPost>,
+                 id: &mut u64,
+                 meta: &mut Option<(u64, usize, String, String)>,
+                 role: &mut String,
+                 body: &mut Vec<String>| {
+        if let Some((time, desk_index, agent, status)) = meta.take() {
+            let text = body.join("\n").trim().to_string();
+            if !text.is_empty() {
+                posts.push(BoardPost {
+                    id: *id,
+                    time,
+                    desk_index,
+                    agent,
+                    role: role.clone(),
+                    status,
+                    body: text,
+                });
+                *id += 1;
+            }
+        }
+        role.clear();
+        body.clear();
+    };
+    for line in md.lines() {
+        let trimmed = line.trim();
+        if trimmed == "---" {
+            flush(&mut posts, &mut id, &mut cur_meta, &mut cur_role, &mut cur_body);
+            continue;
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix("<!-- ns:")
+            .and_then(|s| s.strip_suffix("-->"))
+        {
+            let mut time = 0u64;
+            let mut desk = 0usize;
+            let mut agent = String::new();
+            let mut status = "note".to_string();
+            for part in rest.trim().split(';') {
+                if let Some((k, v)) = part.split_once('=') {
+                    match k.trim() {
+                        "time" => time = v.trim().parse().unwrap_or(0),
+                        "desk" => desk = v.trim().parse().unwrap_or(0),
+                        "agent" => agent = v.trim().to_string(),
+                        "status" => status = v.trim().to_string(),
+                        _ => {}
+                    }
+                }
+            }
+            cur_meta = Some((time, desk, agent, status));
+            continue;
+        }
+        if cur_meta.is_some() && cur_role.is_empty() && let Some(h) = trimmed.strip_prefix("### ") {
+            cur_role = h.split(" (`").next().unwrap_or(h).trim().to_string();
+            continue;
+        }
+        if cur_meta.is_some() {
+            cur_body.push(line.to_string());
+        }
+    }
+    flush(&mut posts, &mut id, &mut cur_meta, &mut cur_role, &mut cur_body);
+    posts.reverse();
+    posts.truncate(200);
+    posts
 }
 
 fn load_or_create_club_md() -> String {
@@ -475,6 +739,7 @@ struct Tracker {
     opted_in: HashSet<String>,
     desks: HashMap<String, (String, Option<String>)>,
     pending: HashMap<String, VecDeque<(String, String)>>,
+    goals: HashMap<String, String>,
     generation: u64,
 }
 
@@ -498,13 +763,25 @@ fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value)
         (lead, None, true)
     };
 
-    let emit = |status: &str, text: &str| {
+    // A shared desk can receive events from multiple sessions. Only pair
+    // an action with a title from the same session and request.
+    let goal = tracker.goals.entry(session.to_owned()).or_default();
+    if record["type"] == "USER_INPUT" {
+        goal.clear();
+    }
+    let report = |status: &str, text: &str, title: &str| {
         let mut s = state.lock().unwrap();
         if let Some(ref l) = label {
             s.set_label(&desk, Some(l));
         }
         s.update(&desk, status, text);
+        if !title.is_empty()
+            && let Some(event) = s.office.get_mut(&desk).and_then(|a| a["events"].get_mut(0))
+        {
+            event["goal"] = json!(title);
+        }
     };
+    let emit = |status: &str, text: &str| report(status, text, "");
 
     match record["type"].as_str() {
         Some("USER_INPUT") => emit("working", "Received a new request"),
@@ -538,13 +815,15 @@ fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value)
                     if tool == "update_focus"
                         && let Some(focus) = args.get("focus").and_then(clean_arg)
                     {
-                        emit("working", &focus);
+                        goal.clone_from(&focus);
+                        report("working", &focus, goal);
                         continue;
                     }
                     if tool == "update_steps"
                         && let Some(title) = active_step_title(args)
                     {
-                        emit("working", &format!("Step: {title}"));
+                        goal.clone_from(&title);
+                        report("working", &format!("Step: {title}"), goal);
                         continue;
                     }
                     if tool == "send_message" {
@@ -565,14 +844,16 @@ fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value)
                     }
                     if has(&["command", "terminal", "shell"]) {
                         if let Some(summary) = args.get("toolSummary").and_then(clean_arg) {
-                            emit("working", &format!("Terminal: {summary}"));
+                            report("working", &format!("Terminal: {summary}"), goal);
                         } else {
-                            emit("working", "Using the terminal");
+                            report("working", "Using the terminal", goal);
                         }
                         continue;
                     }
                     let msg = if has(&["edit", "write", "replace", "patch"]) {
                         "Editing a file"
+                    } else if has(&["web"]) && has(&["search"]) {
+                        "Searching online"
                     } else if has(&["web", "browser"]) {
                         "Browsing the web"
                     } else if has(&["read", "view", "list"]) {
@@ -582,7 +863,7 @@ fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value)
                     } else {
                         "Calling a tool"
                     };
-                    emit("working", msg);
+                    report("working", msg, goal);
                 }
             } else if record["content"].is_string() {
                 if is_lead {
@@ -684,6 +965,7 @@ fn watch(state: State) {
             tracker.opted_in.clear();
             tracker.desks.clear();
             tracker.pending.clear();
+            tracker.goals.clear();
         }
 
         let mut count = 0;
@@ -799,6 +1081,14 @@ fn respond(mut r: Request, state: &State, port: u16) {
 
     let path = r.url().split('?').next().unwrap_or("/");
 
+    if path == "/api/voice" && r.method() == &Method::Post {
+        match read_json_body(&mut r, 2048) {
+            Ok(input) => respond_json(r, 200, json!({"line": voice::generate(&input)})),
+            Err(code) => { let _ = r.respond(Response::empty(code)); }
+        }
+        return;
+    }
+
     if matches!(path, "/api/connect" | "/api/disconnect") && r.method() == &Method::Post {
         let target = plugin_path();
         let install = path == "/api/connect";
@@ -872,6 +1162,88 @@ fn respond(mut r: Request, state: &State, port: u16) {
             s.update(&lead, status, msg);
         }
         let _ = r.respond(Response::empty(204));
+        return;
+    }
+
+    if path == "/api/board" && r.method() == &Method::Get {
+        ensure_progress_md();
+        let md = fs::read_to_string(progress_path()).unwrap_or_default();
+        let posts: Vec<Value> = state
+            .lock()
+            .unwrap()
+            .board
+            .iter()
+            .map(BoardPost::to_json)
+            .collect();
+        respond_json(
+            r,
+            200,
+            json!({
+                "path": progress_path().to_string_lossy(),
+                "markdown": md,
+                "posts": posts,
+            }),
+        );
+        return;
+    }
+
+    if path == "/api/board" && r.method() == &Method::Post {
+        let data = match read_json_body(&mut r, 32_768) {
+            Ok(v) => v,
+            Err(code) => {
+                let _ = r.respond(Response::empty(code));
+                return;
+            }
+        };
+        let body = data["body"]
+            .as_str()
+            .or_else(|| data["message"].as_str())
+            .unwrap_or("")
+            .trim();
+        if body.is_empty() {
+            let _ = r.respond(Response::empty(400));
+            return;
+        }
+        let mut s = state.lock().unwrap();
+        let agent = data["agent"]
+            .as_str()
+            .map(clean_id)
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| s.lead_id());
+        let status = data["status"]
+            .as_str()
+            .filter(|st| ["working", "idle", "blocked", "done", "note"].contains(st))
+            .unwrap_or("note");
+        let role = data["role"].as_str();
+        let post = s.add_board_post(&agent, role, status, body);
+        if matches!(status, "working" | "idle" | "blocked" | "done") && s.office.contains_key(&agent) {
+            let summary = body.lines().next().unwrap_or(body);
+            if let Some(a) = s.office.get_mut(&agent) {
+                a["status"] = json!(status);
+                if let Some(history) = a["events"].as_array_mut() {
+                    history.insert(
+                        0,
+                        json!({"time": post.time, "text": summary.chars().take(240).collect::<String>(), "status": status}),
+                    );
+                    history.truncate(40);
+                }
+            }
+        }
+        respond_json(r, 200, json!({"ok": true, "post": post.to_json()}));
+        return;
+    }
+
+    if path == "/api/board/clear" && r.method() == &Method::Post {
+        let path = progress_path();
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(
+            &path,
+            "# Nightshift Club Progress Log\n\nLive record of work and comments posted by club members.\n",
+        );
+        state.lock().unwrap().board.clear();
+        respond_json(r, 200, json!({"ok": true}));
         return;
     }
 
@@ -993,6 +1365,9 @@ fn respond(mut r: Request, state: &State, port: u16) {
             .or_else(|| data["workflow"].as_str())
             .unwrap_or(status);
         s.update(&id, status, msg);
+        if let Some(goal) = data.get("goal").and_then(clean_arg) {
+            s.office.get_mut(&id).unwrap()["events"][0]["goal"] = json!(goal);
+        }
         let _ = r.respond(Response::empty(204));
         return;
     } else if r.method() != &Method::Get {
@@ -1173,7 +1548,8 @@ fn main() {
     let server = Arc::new(server);
     let club_md = load_or_create_club_md();
     let roster = parse_club_md(&club_md);
-    let state = Arc::new(Mutex::new(AppState::new(roster)));
+    let board = load_progress_board();
+    let state = Arc::new(Mutex::new(AppState::new(roster, board)));
     let watcher = state.clone();
     thread::spawn(move || watch(watcher));
     for _ in 0..4 {

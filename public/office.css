@@ -16,17 +16,20 @@ svg{display:block}
 #obj-club{left:79.5%;top:26%;width:10.5%;height:20.5%}
 #obj-mode{left:2.8%;top:35.5%;width:6%;height:10.5%}
 #obj-recess{left:40.5%;top:79%;width:9%;height:10%}
+#obj-board{left:38%;top:41%;width:7.5%;height:9%}
 .obj-tag{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) scale(.96);opacity:0;pointer-events:none;background:#161525f2;color:#f7f6fc;border:1px solid #6e6594;border-radius:8px;padding:5px 10px;box-shadow:0 6px 18px #07061499;white-space:nowrap;font-size:clamp(10px,1.45cqw,13px);font-weight:600;gap:6px;z-index:8;transition:opacity .15s,transform .15s}
 .hotspot:hover .obj-tag,.hotspot:focus-visible .obj-tag,#world.show-hints .obj-tag{opacity:1;transform:translate(-50%,-50%) scale(1)}
-#obj-mode .obj-tag,#obj-recess .obj-tag,#obj-club .obj-tag{top:auto;bottom:106%;transform:translateX(-50%) scale(.96)}
-#obj-mode:hover .obj-tag,#obj-recess:hover .obj-tag,#obj-club:hover .obj-tag,#world.show-hints #obj-mode .obj-tag,#world.show-hints #obj-recess .obj-tag,#world.show-hints #obj-club .obj-tag{transform:translateX(-50%) scale(1)}
+#obj-mode .obj-tag,#obj-recess .obj-tag,#obj-club .obj-tag,#obj-board .obj-tag{top:auto;bottom:106%;transform:translateX(-50%) scale(.96)}
+#obj-mode:hover .obj-tag,#obj-recess:hover .obj-tag,#obj-club:hover .obj-tag,#obj-board:hover .obj-tag,#world.show-hints #obj-mode .obj-tag,#world.show-hints #obj-recess .obj-tag,#world.show-hints #obj-club .obj-tag,#world.show-hints #obj-board .obj-tag{transform:translateX(-50%) scale(1)}
 
 /* Minimal floating corner HUD */
 .hud{position:fixed;bottom:14px;z-index:10;gap:8px;background:#161624dd;backdrop-filter:blur(8px);border:1px solid var(--line);border-radius:11px;padding:5px 11px;box-shadow:0 8px 24px #06061270}
 .hud.left{left:14px;font-size:12px;color:var(--dim)}
 .hud.right{right:14px;padding:4px 6px}
 .sep{opacity:.45}
-.nav{padding:0;gap:2px}.nav button,#close,#club-close,#agent-close{width:27px;height:26px;font:20px/1 system-ui,sans-serif;color:#d8d8ec}.nav span,#reset{width:auto;font:12px 'Segoe UI',system-ui,sans-serif;color:#dcdcef;padding:0 7px}
+.nav{padding:0;gap:2px}.nav button,#close,#club-close,#agent-close,#board-close{width:27px;height:26px;font:20px/1 system-ui,sans-serif;color:#d8d8ec}.nav span,#reset{width:auto;font:12px 'Segoe UI',system-ui,sans-serif;color:#dcdcef;padding:0 7px}
+.hud-link{padding:2px 7px;font-size:12px;color:#ddd9f8;gap:5px}
+.hud-link b{background:#2d2848;color:#e7e1ff;padding:1px 6px;border-radius:10px;font-size:11px;font-weight:600}
 #hints{width:26px;height:26px;font-size:12px;font-weight:700;color:var(--dim);border:1px solid #35354c}
 #hints[aria-pressed=true]{background:#363057;color:#fff;border-color:#7d6cc7}
 .connection,.badge,.tag{gap:7px}
@@ -119,7 +122,30 @@ h4{font-size:10px;letter-spacing:1.35px;color:var(--dim);margin:18px 0 8px}p{fon
 .btn-ghost{border:1px solid #39374f;padding:7px 12px;font-size:12px;color:#ddd9f8}
 #club-status,#sync-action{font-size:12px;color:var(--green)}
 .job-line{font-size:12px;color:#c9c5e8;margin:4px 0 0}
-@media(max-width:680px){#club-cards{grid-template-columns:1fr}}
+#board-dialog{width:min(720px,95vw)}
+.board-wrap{display:flex;flex-direction:column;gap:12px;max-height:82vh}
+.board-filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.chip{padding:4px 10px;border-radius:20px;font-size:12px;border:1px solid var(--line);background:#141421;color:var(--dim);gap:6px}
+.chip.on{background:#2d2848;border-color:#6b5cc2;color:#fff}
+.chip img{width:18px;height:18px;border-radius:50%;image-rendering:pixelated;object-fit:contain}
+.board-feed{display:flex;flex-direction:column;gap:10px;min-height:240px;max-height:48vh;overflow:auto;padding-right:4px;scrollbar-width:thin;scrollbar-color:#404057 transparent}
+.post{background:#141421;border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.post-head{display:flex;align-items:center;gap:10px}
+.post-head .portrait{width:36px;height:36px;border-radius:9px}
+.post-author{display:flex;flex-direction:column;gap:2px;min-width:0}
+.post-author b{font-size:13px;color:#f5f4ff}
+.post-author .meta{font-size:11px}
+.post-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.post-body{font-size:13px;line-height:1.55;color:#e3e2f0;white-space:pre-wrap;overflow-wrap:anywhere;padding-left:46px}
+.post-empty{text-align:center;color:var(--dim);padding:42px 16px;font-size:13px}
+.note{--state:#78b7ff}
+.board-form{display:flex;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line);flex-wrap:wrap}
+.board-form select,.board-form input{background:#1c1c2c;color:#f2f2fc;border:1px solid #32324a;border-radius:8px;padding:7px 9px;font:13px 'Segoe UI',system-ui,sans-serif}
+.board-form input{flex:1;min-width:180px}
+.board-form select:focus,.board-form input:focus{outline:2px solid var(--purple);border-color:transparent}
+#board-md{width:100%;min-height:360px;resize:vertical;background:#11111c;color:#ececf9;border:1px solid var(--line);border-radius:10px;padding:12px;font:12px/1.55 Consolas,'Cascadia Mono',monospace}
+#board-status{font-size:12px;color:var(--green)}
+@media(max-width:680px){#club-cards{grid-template-columns:1fr}.post-body{padding-left:0}}
 
 @media(max-width:600px){
   #viewport{padding:6px}

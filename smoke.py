@@ -7,8 +7,9 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     log.parent.mkdir(parents=True)
     log.write_text('{"type":"USER_INPUT","content":"unread"}\n')
     club=Path(tmp)/'club.md'
+    prog=Path(tmp)/'progress.md'
     bin_path=os.environ.get('NIGHTSHIFT_BIN') or ('target/release/nightshift.exe' if Path('target/release/nightshift.exe').exists() else 'Nightshift.exe')
-    server=subprocess.Popen([bin_path,'--no-open'],env=dict(os.environ,NIGHTSHIFT_BRAIN=tmp,NIGHTSHIFT_CLUB=str(club),NIGHTSHIFT_PORT='5176'))
+    server=subprocess.Popen([bin_path,'--no-open'],env=dict(os.environ,NIGHTSHIFT_BRAIN=tmp,NIGHTSHIFT_CLUB=str(club),NIGHTSHIFT_PROGRESS=str(prog),NIGHTSHIFT_PORT='5176'))
     try:
         browser=pw.chromium.launch(channel='msedge')
         t=browser.new_page(viewport={'width':1366,'height':768})
@@ -55,6 +56,15 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         t.locator('#obj-connect').click()
         assert t.locator('#settings').evaluate('el=>el.open')
         t.locator('#close').click()
+        # Post a progress comment to Club Message Board and verify avatar/role + progress.md
+        rb=t.request.post('http://127.0.0.1:5176/api/board',data=dict(agent='rrl',status='done',body='Found 5 key RRL papers on RAG faithfulness.'))
+        assert rb.status==200
+        t.locator('#obj-board').click()
+        t.wait_for_function("document.querySelectorAll('#board-feed .post').length>=1")
+        assert 'RRL Searcher' in t.locator('#board-feed .post').first.inner_text()
+        assert 'Found 5 key RRL papers' in t.locator('#board-feed .post').first.inner_text()
+        assert 'Found 5 key RRL papers' in prog.read_text(encoding='utf-8')
+        t.locator('#board-close').click()
         # Window switches Floor 1 -> Floor 2; zoom works
         t.locator('#obj-floor').click()
         assert 'Lab annex' in t.locator('#count').inner_text()
