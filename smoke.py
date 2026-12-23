@@ -44,8 +44,11 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         t.locator('#next').click()
         t.wait_for_function("document.getElementById('task').innerText==='Searching RRL papers'")
         t.locator('#agent-close').click()
-        # Bulletin board opens Club Roster (club.md)
+        # Bulletin board opens visual Club Roster GUI (and Raw club.md tab)
         t.locator('#obj-club').click()
+        t.wait_for_function("document.querySelectorAll('#club-cards .member-card').length===6")
+        assert t.locator('#club-cards .in-name').nth(1).input_value()=='RRL Searcher'
+        t.locator('#tab-raw').click()
         t.wait_for_function("document.getElementById('club-md').value.includes('RRL Searcher')")
         t.locator('#club-close').click()
         # Chalkboard opens Connections

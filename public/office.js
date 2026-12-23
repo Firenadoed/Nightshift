@@ -47,6 +47,61 @@ const pad=n=>String(n).padStart(2,'0')
 const avatar=i=>`<img class="portrait" src="avatar${i%6}.png" alt="">`
 const format=t=>new Date(t).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',second:'2-digit'})
 
+// Only use displayed task titles and known action labels, never tool arguments.
+function workLine(a){
+  if(a.status!=='working')return ''
+  const e=a.events.find(event=>event.text!=='Tool call returned')
+  if(!e||e.status!=='working')return ''
+  const text=e.text
+  const actions=[
+    [/^(editing|writing|patching)\b/i,'editing project files'],
+    [/^(reading a web|browsing the web)/i,'checking web pages'],
+    [/^reading\b/i,'reading project files'],
+    [/^(searching|finding|reviewing|reading).*\b(papers|literature|rrl|studies)\b/i,'looking through research papers'],
+    [/^searching online/i,'searching the web'],
+    [/^(searching|finding files|looking for)/i,'searching the project'],
+    [/^(running|terminal:).*\b(tests?|pytest|vitest|testing)\b/i,'running tests'],
+    [/^(running|terminal:).*\b(build|compile|compiling)\b/i,'building the project'],
+    [/^(running a command|using the terminal|terminal:)/i,'running a command'],
+    [/^delegating to /i,'handing off part of the task'],
+    [/^messaging a club member/i,'checking in with the team'],
+    [/^reporting back/i,'reporting back to the lead']
+  ]
+  const goal=e.goal||(/^Step: /.test(text)?text.slice(6):'')
+  const method=text===goal?'':actions.find(([pattern])=>pattern.test(text))?.[1]
+  if(goal)return `I’m working on “${trim(goal,54)}”${method?' by '+method:''}.`
+  if(method)return `I’m ${method}.`
+  if(/^command exited with code -?[1-9]/i.test(text))return 'My command returned an error.'
+  return ''
+}
+const talk=$('work-talk')
+talk.checked=localStorage.nightshiftTalk!=='off'
+const speech=document.createElement('span')
+speech.className='reply work-speech'
+let speechTimer,lastLine='',lastSpoken=0
+talk.onchange=()=>{
+  localStorage.nightshiftTalk=talk.checked?'on':'off'
+  if(!talk.checked)speech.remove()
+}
+function announce(old){
+  if(!talk.checked||sample||document.hidden||!old.office)return
+  const now=Date.now()
+  for(let j=0;j<6;j++){
+    const i=floor()*6+j,a=agent(i),latest=a.events[0]
+    const prior=old.office[desk(i).id]?.events[0]
+    if(!latest||now-latest.time>15000||prior?.time===latest.time&&prior.text===latest.text)continue
+    const line=workLine(a)
+    if(!line||now-lastSpoken<4000||lastLine===j+line&&now-lastSpoken<20000)continue
+    lastLine=j+line;lastSpoken=now
+    speech.textContent=shortName(j)+': '+line
+    speech.dataset.desk=desk(i).id
+    seatNodes[j].node.append(speech)
+    clearTimeout(speechTimer)
+    speechTimer=setTimeout(()=>speech.remove(),6500)
+    return
+  }
+}
+
 function choose(i,openDetails=false){
   if(floor()!==Math.floor(i/6))zoom(1,true)
   chosen=i
@@ -56,6 +111,8 @@ function choose(i,openDetails=false){
 
 function draw(){
   const f=floor()
+  if(speech.isConnected&&(sample||!seatNodes.some(({node},j)=>
+    node===speech.parentNode&&desk(f*6+j).id===speech.dataset.desk&&agent(f*6+j).status==='working')))speech.remove()
   const floorLabel=f?'Lab annex':'Research club'
   $('floor-tag').textContent=`Floor ${f+1}/2 · ${floorLabel} (click to switch)`
   $('mode-tag').textContent=sample?'Demo mode (click for Live)':'Live mode (click for Demo)'
@@ -99,6 +156,7 @@ function draw(){
   $('details').innerHTML=`<div class="profile">${avatar(chosen)}<div><h3>${esc(name(chosen))}</h3><div class="row"><span class="badge ${a.status}"><i></i>${a.status}</span><span class="meta">Desk ${pad(chosen+1)}${esc(sub)}</span></div></div></div>
   ${d.job?`<h4>CLUB JOB</h4><p class="job-line">${esc(d.job)}</p>`:''}
   <h4>${sample?'ASSIGNMENT':'LATEST SIGNAL'}</h4><p id="task"></p>
+  ${!sample&&workLine(a)?`<p class="work-line">${shortName(chosen)}: ${esc(workLine(a))}</p>`:''}
   <div class="bio"><b>${cast[chosen%6][0]}</b>${heights[chosen%6]?` · ${heights[chosen%6]} cm`:''}<br>${cast[chosen%6][1]}<p>${cast[chosen%6][2]}</p><button id="scene">▶ Play character scene</button></div>
   <div class="feed"><h2>${icon('camera')} Work snapshots</h2></div>`
   $('scene').disabled=!sample&&a.status!=='idle'
@@ -147,12 +205,92 @@ function zoom(value,reset=false){
   $('plus').disabled=scale>=2;$('minus').disabled=scale<=.75
 }
 
+let clubDraft=[],clubFloor=0,clubMode='visual'
+
+function cleanCell(s){return String(s||'').replace(/\|/g,'/').replace(/\r?\n/g,' ').trim()}
+function slugId(s,i){
+  const v=String(s||'').toLowerCase().replace(/[^a-z0-9_-]+/g,'').slice(0,24)
+  return v||`desk${i+1}`
+}
+function parseClubTable(md){
+  const out=[],seen=new Set()
+  for(const line of String(md||'').split(/\r?\n/)){
+    const t=line.trim()
+    if(!t.startsWith('|'))continue
+    const cells=t.replace(/^\||\|$/g,'').split('|').map(c=>c.trim())
+    if(cells.length<4||cells.every(c=>/^[-:\s]+$/.test(c)))continue
+    const [idRaw,nameRaw,kwRaw,jobRaw]=cells.length>=5?[cells[1],cells[2],cells[3],cells[4]]:[cells[0],cells[1],cells[2],cells[3]]
+    if(['id','desk id'].includes(idRaw.toLowerCase())||nameRaw.toLowerCase()==='name')continue
+    const id=slugId(idRaw.replace(/`/g,''),out.length)
+    const name=nameRaw.replace(/^\*+|\*+$/g,'').trim()
+    if(!name||seen.has(id))continue
+    seen.add(id)
+    out.push({id,name,keywords:kwRaw.split(',').map(k=>k.replace(/`/g,'').trim()).filter(Boolean),job:jobRaw.trim()})
+    if(out.length>=12)break
+  }
+  return out.length?out:defaultRoster.map(d=>({id:d.id,name:d.name,keywords:[d.id],job:d.job}))
+}
+function buildClubMd(list,baseMd){
+  const rows=list.map((d,i)=>`| ${pad(i+1)} | \`${slugId(d.id,i)}\` | ${cleanCell(d.name)||`Desk ${i+1}`} | ${cleanCell((d.keywords||[]).join(', '))} | ${cleanCell(d.job)} |`)
+  const table=['| Desk | ID | Name | Keywords | Job |','| :--- | :--- | :--- | :--- | :--- |',...rows].join('\n')
+  const src=String(baseMd||defaultClubMd||'')
+  const lines=src.split(/\r?\n/)
+  const first=lines.findIndex(l=>l.trim().startsWith('|'))
+  if(first!==-1){
+    let last=first
+    while(last+1<lines.length&&lines[last+1].trim().startsWith('|'))last++
+    return [...lines.slice(0,first),table,...lines.slice(last+1)].join('\n')
+  }
+  return `---\nname: nightshift\ndescription: Connect this session to the Nightshift Research Club and delegate tasks across the club roster.\n---\n\n# Nightshift Research Club\n\n## Club Roster\n\n${table}\n`
+}
+function renderClubCards(){
+  $('cf-0').classList.toggle('on',clubFloor===0)
+  $('cf-1').classList.toggle('on',clubFloor===1)
+  const box=$('club-cards')
+  box.replaceChildren()
+  const start=clubFloor*6
+  for(let j=0;j<6;j++){
+    const idx=start+j
+    const d=clubDraft[idx]||{id:`desk${idx+1}`,name:`Desk ${idx+1}`,keywords:[],job:''}
+    const card=document.createElement('div')
+    card.className='member-card'
+    card.innerHTML=`<div class="member-head">${avatar(idx)}<div><div class="desk-num">DESK ${pad(idx+1)}${idx===0?' · MAIN SESSION':''}</div><div class="meta">${esc(cast[j][0])}</div></div></div>
+      <div class="field"><label>Role name</label><input class="in-name" type="text" value="${esc(d.name)}" placeholder="e.g. RRL Searcher"></div>
+      <div class="field"><label>Job / Responsibilities</label><input class="in-job" type="text" value="${esc(d.job)}" placeholder="What this member does"></div>
+      <details class="adv"><summary>Advanced (ID &amp; keywords)</summary><div class="adv-grid">
+        <div class="field"><label>Desk ID</label><input class="in-id" type="text" value="${esc(d.id)}"></div>
+        <div class="field"><label>Match keywords</label><input class="in-kw" type="text" value="${esc((d.keywords||[]).join(', '))}" placeholder="comma, separated"></div>
+      </div></details>`
+    card.querySelector('.in-name').oninput=e=>{clubDraft[idx].name=e.target.value}
+    card.querySelector('.in-job').oninput=e=>{clubDraft[idx].job=e.target.value}
+    card.querySelector('.in-id').oninput=e=>{clubDraft[idx].id=e.target.value}
+    card.querySelector('.in-kw').oninput=e=>{clubDraft[idx].keywords=e.target.value.split(',').map(k=>k.trim()).filter(Boolean)}
+    box.append(card)
+  }
+}
+function setClubTab(mode){
+  if(mode==='raw'&&clubMode==='visual')$('club-md').value=buildClubMd(clubDraft,$('club-md').value)
+  if(mode==='visual'&&clubMode==='raw'){clubDraft=parseClubTable($('club-md').value);renderClubCards()}
+  clubMode=mode
+  $('tab-visual').classList.toggle('on',mode==='visual')
+  $('tab-raw').classList.toggle('on',mode==='raw')
+  $('club-visual').hidden=mode!=='visual'
+  $('club-raw').hidden=mode!=='raw'
+}
+$('tab-visual').onclick=()=>setClubTab('visual')
+$('tab-raw').onclick=()=>setClubTab('raw')
+$('cf-0').onclick=()=>{clubFloor=0;renderClubCards()}
+$('cf-1').onclick=()=>{clubFloor=1;renderClubCards()}
+
 // Room object actions
 $('obj-floor').onclick=()=>choose((chosen+6)%12)
 $('obj-connect').onclick=()=>$('settings').showModal()
 $('obj-mode').onclick=()=>{sample=!sample;localStorage.nightshiftMode=sample?'demo':'live';draw()}
 $('obj-club').onclick=async()=>{
   $('club-status').textContent='Loading…'
+  clubMode='visual';clubFloor=floor()
+  $('tab-visual').classList.add('on');$('tab-raw').classList.remove('on')
+  $('club-visual').hidden=false;$('club-raw').hidden=true
   $('club-dialog').showModal()
   try{
     const r=await fetch('/api/club')
@@ -160,6 +298,9 @@ $('obj-club').onclick=async()=>{
     $('club-path').textContent=j.path||''
     $('club-md').value=j.markdown||''
     defaultClubMd=j.default_markdown||''
+    clubDraft=(j.roster||[]).map(d=>({id:d.id,name:d.name,keywords:[...(d.keywords||[])],job:d.job||''}))
+    if(!clubDraft.length)clubDraft=parseClubTable($('club-md').value)
+    renderClubCards()
     $('club-status').textContent=''
   }catch(e){$('club-status').textContent=`Failed to load: ${e.message}`}
 }
@@ -187,14 +328,22 @@ $('viewport').onpointerdown=e=>{if(scale>1&&!e.target.closest('button')){drag=[e
 $('viewport').onpointermove=e=>{if(drag){x=e.clientX-drag[0];y=e.clientY-drag[1];zoom(scale)}}
 $('viewport').onlostpointercapture=()=>drag=null
 
-$('club-reset').onclick=()=>{if(defaultClubMd){$('club-md').value=defaultClubMd;$('club-status').textContent='Loaded default template (click Save & Sync to apply).'}}
+$('club-reset').onclick=()=>{
+  if(!defaultClubMd)return
+  $('club-md').value=defaultClubMd
+  clubDraft=parseClubTable(defaultClubMd)
+  renderClubCards()
+  $('club-status').textContent='Loaded default Research Club (click Save & Sync to apply).'
+}
 $('club-save').onclick=async()=>{
   const b=$('club-save');b.disabled=true;$('club-status').textContent='Saving…'
   try{
-    const r=await fetch('/api/club',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({markdown:$('club-md').value,sync:true})})
+    const markdown=clubMode==='visual'?buildClubMd(clubDraft,$('club-md').value):$('club-md').value
+    $('club-md').value=markdown
+    const r=await fetch('/api/club',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({markdown,sync:true})})
     const j=await r.json().catch(()=>({}))
     if(!r.ok||!j.ok)throw Error(j.error||`HTTP ${r.status}`)
-    $('club-status').textContent=j.synced?.ok?'Saved club.md and synced /nightshift to Antigravity & OpenCode.':'Saved club.md (some skill sync failed).'
+    $('club-status').textContent=j.synced?.ok?'Saved and synced /nightshift to Antigravity & OpenCode.':'Saved club.md (some skill sync failed).'
   }catch(e){$('club-status').textContent=`Save failed: ${e.message}`}
   b.disabled=false
 }
@@ -344,7 +493,11 @@ async function sync(){
     const res=await fetch('/api/status',{signal:AbortSignal.timeout(3500)})
     if(!res.ok)throw Error()
     const text=await res.text()
-    if(text!==previous||!online){data=JSON.parse(text);previous=text;online=true;draw()}
+    if(text!==previous||!online){
+      const old=data
+      data=JSON.parse(text);previous=text;online=true;draw()
+      announce(old)
+    }
   }catch{if(online){online=false;draw()}}
   setTimeout(sync,1100)
 }

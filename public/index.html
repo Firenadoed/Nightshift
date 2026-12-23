@@ -22,16 +22,24 @@
 </dialog>
 
 <dialog id="settings"><div class="bar"><h2>Connections</h2><button id="close" aria-label="Close">×</button></div><article>
+<label><input type="checkbox" id="work-talk"> Say what I’m working on</label>
+<p>Characters describe new activity locally using available task titles and tool labels. No AI calls.</p>
 <h3>/nightshift Skill &amp; Command</h3><p id="skills-status"></p><p><button id="sync-skills" class="btn-primary">Sync /nightshift</button> <button id="disconnect-sessions" class="btn-ghost">Disconnect active sessions</button></p><p id="sync-action"></p><p>Harnesses never auto-connect. Run <b>/nightshift</b> in Antigravity or OpenCode to opt a session into the club.</p>
 <h3>Antigravity</h3><p id="ag"></p><p>Sessions that invoke <b>/nightshift</b> take Desk 01 (Club Lead), and spawned subagents automatically take matching desks from your <code>club.md</code> roster.</p>
 <h3>OpenCode</h3><p id="oc"></p><p><button id="oc-connect" class="btn-ghost">Connect OpenCode</button> <button id="oc-disconnect" class="btn-ghost">Disconnect</button></p><p id="oc-action"></p><p>After installing the plugin, run <b>/reload</b> in OpenCode. Events only stream after you run <b>/nightshift</b> in a session.</p>
 <h3>Other harnesses</h3><p>POST JSON to <code>/api/status</code> with any desk ID from your <code>club.md</code> roster (<code>{"agent":"rrl","status":"working","message":"Searching papers"}</code>).</p>
 </article></dialog>
 
-<dialog id="club-dialog"><div class="bar"><h2>Club Roster (club.md)</h2><button id="club-close" aria-label="Close">×</button></div><article class="club-editor">
-<p class="club-hint">Edit the club members, desk IDs, keywords, and jobs below. Saving updates all 12 desks live and syncs <code>/nightshift</code> to Antigravity and OpenCode.</p>
-<p class="club-path" id="club-path"></p>
-<textarea id="club-md" spellcheck="false"></textarea>
+<dialog id="club-dialog"><div class="bar"><h2>Club Roster</h2><div class="bar-right"><div class="switch" id="club-tabs"><button id="tab-visual" class="on" type="button">Visual</button><button id="tab-raw" type="button">Raw club.md</button></div><button id="club-close" aria-label="Close">×</button></div></div><article class="club-editor">
+<p class="club-hint">Assign a role and job to each desk. Saving updates the room and syncs <code>/nightshift</code> to Antigravity and OpenCode.</p>
+<div id="club-visual">
+  <div class="floor-tabs"><button id="cf-0" class="on" type="button">Floor 1 · Research club</button><button id="cf-1" type="button">Floor 2 · Lab annex</button></div>
+  <div id="club-cards"></div>
+</div>
+<div id="club-raw" hidden>
+  <p class="club-path" id="club-path"></p>
+  <textarea id="club-md" spellcheck="false"></textarea>
+</div>
 <div class="club-actions"><button id="club-save" class="btn-primary">Save &amp; Sync /nightshift</button><button id="club-reset" class="btn-ghost">Reset default</button><span id="club-status"></span></div>
 </article></dialog>
 
