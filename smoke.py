@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         first_post=t.locator('#board-feed .post').first
         assert 'RRL Searcher' in first_post.inner_text()
         assert 'Found 5 key RRL papers' in first_post.inner_text()
-        assert '·' in first_post.locator('time').inner_text()
+        assert t.locator('#board-feed .day-sep').count()>=1
         assert first_post.locator('.post-media img').count()==1
         # Click post header to expand file & command insights, then test image lightbox
         first_post.locator('.post-head').click()

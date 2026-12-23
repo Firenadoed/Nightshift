@@ -558,6 +558,50 @@ fn club_mode_path() -> PathBuf {
     nightshift_dir().join("mode.txt")
 }
 
+fn sessions_path() -> PathBuf {
+    nightshift_dir().join("sessions.json")
+}
+
+fn load_saved_sessions() -> (bool, HashMap<String, String>) {
+    let Ok(raw) = fs::read_to_string(sessions_path()) else {
+        return (false, HashMap::new());
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return (false, HashMap::new());
+    };
+    let saved_at = val["saved_at"].as_u64().unwrap_or(0);
+    if now().saturating_sub(saved_at) > 86_400_000 {
+        return (false, HashMap::new());
+    }
+    let oc = val["opencode_active"].as_bool().unwrap_or(false);
+    let mut map = HashMap::new();
+    if let Some(obj) = val["sessions"].as_object() {
+        for (k, v) in obj {
+            if let Some(t) = v.as_str() {
+                map.insert(k.clone(), clean_thread(t));
+            }
+        }
+    }
+    (oc, map)
+}
+
+fn save_sessions(opencode_active: bool, sessions: &HashMap<String, String>) {
+    let path = sessions_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let body = json!({
+        "saved_at": now(),
+        "opencode_active": opencode_active,
+        "sessions": sessions,
+    });
+    let _ = fs::write(&path, body.to_string());
+}
+
+fn clear_saved_sessions() {
+    let _ = fs::remove_file(sessions_path());
+}
+
 fn load_club_mode() -> String {
     if let Ok(raw) = fs::read_to_string(club_mode_path()) {
         return normalize_mode(&raw).to_string();
@@ -1308,6 +1352,8 @@ fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value)
             tracker
                 .session_threads
                 .insert(session.to_string(), thread.clone());
+            let oc_active = s.opencode_active;
+            save_sessions(oc_active, &tracker.session_threads);
             let lead = s.lead_id();
             s.opted_in = tracker.opted_in.len();
             let logged =
@@ -1579,6 +1625,16 @@ fn watch(state: State) {
     let started = SystemTime::now();
     let mut offsets: HashMap<PathBuf, Cursor> = HashMap::new();
     let mut tracker = Tracker::default();
+    let (saved_oc, saved_sessions) = load_saved_sessions();
+    if saved_oc || !saved_sessions.is_empty() {
+        for (sid, thr) in saved_sessions {
+            tracker.opted_in.insert(sid.clone());
+            tracker.session_threads.insert(sid, thr);
+        }
+        let mut s = state.lock().unwrap();
+        s.opencode_active = saved_oc;
+        s.opted_in = tracker.opted_in.len();
+    }
     let mut watched_mode = state.lock().unwrap().club_mode.clone();
     let mut last_club_mod = fs::metadata(club_path_for(&watched_mode))
         .and_then(|m| m.modified())
@@ -1764,6 +1820,8 @@ fn respond(mut r: Request, state: &State, port: u16) {
         let mut s = state.lock().unwrap();
         if harness.eq_ignore_ascii_case("opencode") {
             s.opencode_active = true;
+            let (_, saved) = load_saved_sessions();
+            save_sessions(true, &saved);
         }
         let lead = s.lead_id();
         let logged = s.update(&lead, "working", &format!("Connected ({harness}) via /nightshift"));
@@ -1778,6 +1836,7 @@ fn respond(mut r: Request, state: &State, port: u16) {
         s.opencode_active = false;
         s.api_last_seen = 0;
         s.generation = s.generation.wrapping_add(1);
+        clear_saved_sessions();
         let ids: Vec<String> = s.roster.iter().map(|d| d.id.clone()).collect();
         for id in ids {
             s.set_label(&id, None);
@@ -2289,7 +2348,7 @@ fn open_app_window(url: &str) -> Option<Child> {
         .args([
             "--no-first-run",
             "--disable-features=Translate",
-            "--window-size=1280,800",
+            "--start-maximized",
         ])
         .spawn()
         .ok()

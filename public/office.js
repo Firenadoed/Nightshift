@@ -53,9 +53,36 @@ const pad=n=>String(n).padStart(2,'0')
 const avatar=i=>`<img class="portrait" src="avatar${i%6}.png" alt="">`
 for(let k=0;k<6;k++){const img=new Image();img.src=`avatar${k}.png`}
 const format=t=>new Date(t).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',second:'2-digit'})
+const formatShortTime=t=>new Date(t).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})
 const formatDateTime=t=>{
   const d=new Date(t)
-  return d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})+' · '+d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})
+  return d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})+' · '+formatShortTime(t)
+}
+const dayLabel=t=>{
+  const d=new Date(t),nowD=new Date()
+  const key=x=>`${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`
+  const dateStr=d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})
+  if(key(d)===key(nowD))return `Today · ${dateStr}`
+  const y=new Date(nowD);y.setDate(y.getDate()-1)
+  if(key(d)===key(y))return `Yesterday · ${dateStr}`
+  return dateStr
+}
+const isCheckInPost=p=>{
+  const dets=Array.isArray(p.details)?p.details:[]
+  const imgs=Array.isArray(p.images)?p.images:[]
+  if(dets.length||imgs.length)return false
+  const b=String(p.body||'').toLowerCase()
+  return b.startsWith('joined the club session')||b.startsWith('checked in ')||b.startsWith('connected from ')||b.startsWith('just hopped into the clubroom')||b==='connected via /nightshift'||b==='session disconnected'
+}
+const detailSummaryLabel=dets=>{
+  const files=dets.filter(d=>d.startsWith('FILE: ')).length
+  const cmds=dets.filter(d=>d.startsWith('CMD: ')).length
+  const parts=[]
+  if(files)parts.push(`${files} ${files===1?'file':'files'}`)
+  if(cmds)parts.push(`${cmds} ${cmds===1?'cmd':'cmds'}`)
+  const other=dets.length-files-cmds
+  if(other&&!parts.length)parts.push(`${other} ${other===1?'detail':'details'}`)
+  return parts.join(' · ')||`${dets.length} details`
 }
 
 // Only use displayed task titles and known action labels, never tool arguments.
@@ -184,12 +211,11 @@ function draw(){
       seatNodes.push({node,name:node.querySelector('.tag span')})
     }
   }
+  syncRecess()
   let count=0
   for(let j=0;j<6;j++){
     const i=j+6*f,a=agent(i)
-    const trip=trips.find(t=>t.j===j)
-    const wandering=!!trip&&Math.floor(trip.id/6)===f
-    if(trip&&!wandering)trip.node.remove()
+    const wandering=resting[j].isConnected||trips.some(t=>t.id===i)
     const state=`${a.status}${chosen===i?' selected':''}${wandering?' wandering':''}`
     const node=seatNodes[j].node
     node.className='seat '+(j<3?'far ':'near ')+state
@@ -212,6 +238,7 @@ function draw(){
   <div class="bio"><b>${cast[chosen%6][0]}</b>${heights[chosen%6]?` · ${heights[chosen%6]} cm`:''}<br>${cast[chosen%6][1]}<p>${cast[chosen%6][2]}</p><button id="scene">▶ Play character scene</button></div>
   <div class="feed"><h2>${icon('camera')} Work snapshots</h2></div>`
   $('scene').disabled=!sample&&a.status!=='idle'
+  $('scene').textContent=`▶ ${scenes[chosen%6][queue[chosen%6][0]][0]} · Play scene`
   $('scene').onclick=()=>{
     $('agent-dialog').close()
     trips.forEach(stopTrip);trips=[]
@@ -430,7 +457,7 @@ function populatePostAgents(){
   sel.replaceChildren()
   for(const d of rosterList()){
     const opt=document.createElement('option')
-    opt.value=d.id;opt.textContent=`${d.name} (${d.id})`
+    opt.value=d.id;opt.textContent=d.name
     sel.append(opt)
   }
   if(cur&&[...sel.options].some(o=>o.value===cur))sel.value=cur
@@ -461,7 +488,9 @@ function renderBoard(){
   const inThread=selectedThread==='__all__'?boardPosts:boardPosts.filter(p=>(p.thread||'General')===selectedThread)
   const curObj=boardThreads.find(t=>t.name===selectedThread)
   const curIsMini=curObj?isMiniThread(curObj):false
-  $('thread-title').textContent=selectedThread==='__all__'?'All threads':curIsMini?`# General ↳ ${displayThreadName(selectedThread)}`:'# '+selectedThread
+  const threadDisp=selectedThread==='__all__'?'All threads':curIsMini?`# General ↳ ${displayThreadName(selectedThread)}`:'# '+selectedThread
+  $('thread-title').textContent=threadDisp
+  $('post-body').placeholder=selectedThread==='__all__'?`Write a note to #${activeThread}…`:`Write a note to ${displayThreadName(selectedThread)}…`
   const isAct=selectedThread!=='__all__'&&selectedThread===activeThread
   $('active-thread-badge').hidden=!isAct
   $('set-active-thread').hidden=selectedThread==='__all__'||isAct
@@ -475,7 +504,7 @@ function renderBoard(){
     moveBtn.hidden=true
   }else{
     moveBtn.hidden=false
-    moveBtn.textContent=curIsMini?'Promote to project':'Move to #General'
+    moveBtn.textContent=curIsMini?'Promote':'Tuck in #General'
     moveBtn.onclick=()=>{
       threadPrefs[selectedThread]=curIsMini?'project':'mini'
       saveThreadPrefs();renderThreads();renderBoard()
@@ -520,25 +549,42 @@ function renderBoard(){
     feed.innerHTML='<div class="post-empty">No progress comments in this thread yet. Post a note below or run <b>/nightshift &lt;project&gt;</b> — everything is saved to <code>progress.md</code>.</div>'
     return
   }
+  let lastDay=''
   for(const p of list){
+    const dl=dayLabel(p.time)
+    if(dl!==lastDay){
+      lastDay=dl
+      const sep=document.createElement('div')
+      sep.className='day-sep';sep.textContent=dl
+      feed.append(sep)
+    }
+    if(isCheckInPost(p)){
+      const slim=document.createElement('div')
+      slim.className='post-slim'
+      slim.innerHTML=`<img src="avatar${p.desk_index%6}.png" alt=""><span><b>${esc(p.role)}</b> ${esc(p.body)}</span><time title="${esc(formatDateTime(p.time))}">${formatShortTime(p.time)}</time>`
+      feed.append(slim)
+      continue
+    }
     const el=document.createElement('div')
     const dets=Array.isArray(p.details)?p.details:[]
     const imgs=Array.isArray(p.images)?p.images:[]
-    const isOpen=openPosts.has(p.id)
-    el.className='post'+(isOpen?' open':'')
-    el.tabIndex=0
-    const tbadge=selectedThread==='__all__'?` · #${esc(p.thread||'General')}`:''
-    const detLabel=dets.length?`${dets.length} ${dets.length===1?'detail':'details'}`:'Details'
-    const detHtml=dets.length
+    const hasDets=dets.length>0
+    const isOpen=hasDets&&openPosts.has(p.id)
+    el.className='post'+(hasDets?' has-details':'')+(isOpen?' open':'')
+    if(hasDets)el.tabIndex=0
+    const tbadge=selectedThread==='__all__'?`<span class="meta">#${esc(p.thread||'General')}</span>`:''
+    const detLabel=hasDets?detailSummaryLabel(dets):''
+    const detHtml=hasDets
       ?dets.map(d=>{
         let cls='info',tag='INFO',txt=d
         if(d.startsWith('FILE: ')){cls='file';tag='FILE';txt=d.slice(6)}
         else if(d.startsWith('CMD: ')){cls='cmd';tag='CMD';txt=d.slice(5)}
         return `<div class="detail-row"><span class="dtag ${cls}">${tag}</span><span>${esc(txt)}</span></div>`
       }).join('')
-      :`<div class="detail-empty">Thread #${esc(p.thread||'General')} · Desk ${pad(p.desk_index+1)} (${esc(p.agent)}) — No files or commands recorded on this update yet.</div>`
+      :''
     const mediaHtml=imgs.length?`<div class="post-media">${imgs.map(m=>`<img src="/api/media/${encodeURIComponent(m)}" alt="${esc(m)}" loading="lazy">`).join('')}</div>`:''
-    el.innerHTML=`<div class="post-head">${avatar(p.desk_index)}<div class="post-author"><b>${esc(p.role)}</b><span class="meta">Desk ${pad(p.desk_index+1)} · ${esc(p.agent)}${tbadge}</span></div><div class="post-right"><span class="badge ${esc(p.status)}"><i></i>${esc(p.status)}</span><time>${formatDateTime(p.time)}</time></div></div><div class="post-body"></div>${mediaHtml}<div class="post-foot"><span class="post-toggle">${detLabel} ${isOpen?'▴':'▾'}</span></div><div class="post-details">${detHtml}</div>`
+    const footHtml=hasDets?`<div class="post-foot"><span class="post-toggle">${esc(detLabel)} ${isOpen?'▴':'▾'}</span></div><div class="post-details">${detHtml}</div>`:''
+    el.innerHTML=`<div class="post-head">${avatar(p.desk_index)}<div class="post-author"><b>${esc(p.role)}</b>${tbadge}</div><div class="post-right"><span class="badge ${esc(p.status)}"><i></i>${esc(p.status)}</span><time title="${esc(formatDateTime(p.time))}">${formatShortTime(p.time)}</time></div></div><div class="post-body"></div>${mediaHtml}${footHtml}`
     el.querySelector('.post-body').textContent=p.body
     el.querySelectorAll('.post-media img').forEach(img=>{
       img.onclick=e=>{
@@ -547,15 +593,17 @@ function renderBoard(){
         $('img-lightbox').showModal()
       }
     })
-    const toggle=()=>{
-      if(openPosts.has(p.id))openPosts.delete(p.id)
-      else openPosts.add(p.id)
-      const nowOpen=openPosts.has(p.id)
-      el.classList.toggle('open',nowOpen)
-      el.querySelector('.post-toggle').textContent=`${detLabel} ${nowOpen?'▴':'▾'}`
+    if(hasDets){
+      const toggle=()=>{
+        if(openPosts.has(p.id))openPosts.delete(p.id)
+        else openPosts.add(p.id)
+        const nowOpen=openPosts.has(p.id)
+        el.classList.toggle('open',nowOpen)
+        el.querySelector('.post-toggle').textContent=`${detLabel} ${nowOpen?'▴':'▾'}`
+      }
+      el.onclick=toggle
+      el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle()}}
     }
-    el.onclick=toggle
-    el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle()}}
     feed.append(el)
   }
 }
@@ -711,52 +759,69 @@ document.onkeydown=e=>{
 // Recess is cosmetic: it never writes to the server or the signal history.
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 let breaks=localStorage.nightshiftBreaks!=='off'&&!reduced.matches
-const scenes=[
-  [
-    [[315,170],[7,7,5,7],'…Half an anpan?',1,'You keep the bigger half.'],
-    [[304,158],[0,5,0,3],'…It’s 42.',1,'I’m still writing the question.'],
-    [[246,138],[3,0,5,5],'…Dropped the forms.',3,'I’ve got the other end!']
-  ],[
-    [[381,191],[7,7,7,0],'“A quiet afternoon…”',2,'Want me to fix that?'],
-    [[390,198],[7,0,3,0],'Who edited my minutes?',2,'Now they rhyme!'],
-    [[312,165],[7,7,0,5],'Why are there letters in math?',0,'…Move x to the left.']
-  ],[
-    [[419,207],[7,7,3,7],'New poster. Mostly me.',4,'And who paid for it?'],
-    [[388,198],[7,3,6,7],'Smile! We’re live!',1,'We’re in a meeting!'],
-    [[408,201],[7,7,6,3],'I automated roll call.',4,'It marked you late.']
-  ],[
-    [[115,182],[7,3,7,3],'I’ll take both shifts!',1,'You already took three.'],
-    [[84,201],[0,4,0,4],'Warm-up lap, everyone!',5,'I’ll time you. From here.'],
-    [[220,132],[7,3,0,5],'Ume, are you free…?',1,'To proofread? Of course.']
-  ],[
-    [[210,254],[7,7,7,0],'Tan. One tiny question.',2,'I can explain the drone.'],
-    [[138,221],[7,7,3,7],'Your lunch is covered.',0,'…Thank you.'],
-    [[196,247],[7,7,0,7],'No receipt, no refund.',2,'What about a selfie?']
-  ],[
-    [[211,260],[7,7,5,7],'Five more minutes…',3,'That was the whole meeting.'],
-    [[275,274],[7,0,3,0],'I promised you a seedling.',0,'…You remembered.'],
-    [[302,267],[7,7,0,7],'That’s a beetle, Tan.',2,'Then why is it in my code?']
-  ]
-]
-const turns=Array(6).fill(0)
-let trips=[],nextBreak=0,cursor=0
+const quietSpots=[[351,163],[369,158],[420,205],[111,188],[194,246],[451,222]]
+const stages=[[317,154],[390,175],[412,217],[147,213],[242,267],[403,225]]
+const quietNames=['Napping','Reading','Scrolling','Stretching','Checking sums','Coffee break']
+const resting=quietSpots.map(([x,y],j)=>{
+  const node=document.createElement('button')
+  node.className='walker quiet idle'
+  node.style.cssText=`left:${x/5.2}%;top:${y/3.26}%;width:${8.4*stature(j)}%;--column:${20*j}%;--delay:${-j*.83}s;--tempo:${4.8+j*.26}s`
+  node.innerHTML='<span class="pose"></span><span class="tag"><i></i><span></span></span>'
+  node.onclick=()=>choose(floor()*6+j,true)
+  return node
+})
+function refill(rows,last){
+  const order=rows.map((_,i)=>i)
+  for(let i=order.length-1;i>0;i--){
+    const k=Math.floor(Math.random()*(i+1))
+    ;[order[i],order[k]]=[order[k],order[i]]
+  }
+  if(order[0]===last)order.reverse()
+  return order
+}
+const queue=scenes.map(rows=>refill(rows))
+const cooldown=()=>45000+Math.random()*45000
+let trips=[],nextBreak=performance.now()+cooldown(),cursor=0
 const shuffle=[2,4,1,0,3,5]
+function syncRecess(){
+  const trip=trips[0]
+  if(trip&&(Math.floor(trip.id/6)!==floor()||trip.sample!==sample||
+      (!sample&&agent(trip.id).status!=='idle'))){
+    stopTrip(trip);trips=[]
+  }
+  resting.forEach((node,j)=>{
+    const id=6*floor()+j
+    if(!breaks||agent(id).status!=='idle'||trips[0]?.id===id){
+      node.remove()
+      return
+    }
+    node.title=`${name(id)} · ${quietNames[j]}`
+    node.setAttribute('aria-label',node.title)
+    node.querySelector('.tag span').textContent=tagName(id)
+    node.classList.toggle('selected',chosen===id)
+    if(!node.isConnected)$('world').append(node)
+  })
+}
 function stopTrip(t){
+  nextBreak=performance.now()+cooldown()
   t.node.remove()
   t.reply.remove()
   seatNodes[t.j]?.node.classList.remove('wandering')
 }
 function showBreaks(){
   if(!breaks){trips.forEach(stopTrip);trips=[]}
+  nextBreak=performance.now()+cooldown()
   draw()
 }
-$('obj-recess').onclick=()=>{breaks=!breaks;localStorage.nightshiftBreaks=breaks?'on':'off';nextBreak=0;showBreaks()}
+$('obj-recess').onclick=()=>{breaks=!breaks;localStorage.nightshiftBreaks=breaks?'on':'off';showBreaks()}
 function startTrip(now,requested){
   for(let tries=0;tries<6;tries++){
     const j=requested??shuffle[cursor++%6],id=floor()*6+j,far=j<3
     if(agent(id).status!=='idle'&&!(sample&&requested!==undefined))continue
-    const start=[seats[j][0],seats[j][1]+23]
-    const [end,frames,line,partner,answer]=scenes[j][turns[j]++%scenes[j].length]
+    const start=resting[j].isConnected?quietSpots[j]:[seats[j][0],seats[j][1]+23]
+    const end=stages[j],row=queue[j].shift()
+    if(!queue[j].length)queue[j]=refill(scenes[j],row)
+    const [title,line,partner,answer]=scenes[j][row]
     const reply=document.createElement('span')
     reply.className='reply';reply.textContent=shortName(partner)+': '+answer
     const node=document.createElement('button')
@@ -764,10 +829,13 @@ function startTrip(now,requested){
     // Komaro's standing art spans 65 pixels, the others span 64.
     const ratio=stature(j)*(j===0?64/65:1)
     node.style.width=`${8.4*ratio}%`
-    node.innerHTML=`<span class="pose"></span><span class="tag"><i></i>${esc(tagName(id))}</span><span class="joke">${shortName(j)}: ${line}</span>`
+    node.innerHTML=`<span class="pose"></span><span class="tag"><i></i>${esc(tagName(id))}</span><span class="joke">${shortName(j)}: ${esc(line)}</span>`
+    node.title=title
+    node.style.setProperty('--sheet',`url(antics${j}.png)`)
     node.setAttribute('aria-label',name(id)+' on recess')
     node.onclick=()=>choose(id,true)
-    trips.push({id,j,node,start,end,far,frames,partner,reply,ratio,at:now,duration:Math.hypot(end[0]-start[0],end[1]-start[1])*cast[j][3]+400,sample})
+    trips.push({id,j,node,start,end,far,row,partner,reply,ratio,at:now,duration:Math.hypot(end[0]-start[0],end[1]-start[1])*cast[j][3]+400,sample})
+    draw()
     return
   }
 }
@@ -775,38 +843,40 @@ function animate(){
   if((!breaks&&!trips.length)||document.hidden)return
   const now=performance.now()
   trips=trips.filter(t=>{
-    const {id,j,node,start,end,far,frames,duration,partner,reply}=t
+    const {id,j,node,start,end,far,row,duration,partner,reply}=t
     const elapsed=now-t.at,hold=5400
     if((!sample&&agent(id).status!=='idle')||Math.floor(id/6)!==floor()||sample!==t.sample||elapsed>=2*duration+hold){
-      nextBreak=now+1600
       stopTrip(t);return false
     }
     const home=elapsed>duration+hold,play=elapsed>=duration&&!home
     const progress=Math.min(1,home?(2*duration+hold-elapsed)/duration:elapsed/duration)
     const px=start[0]+(end[0]-start[0])*progress
     const py=start[1]+(end[1]-start[1])*progress+(far||j===3?-5:6)*Math.sin(Math.PI*progress)
-    const phase=Math.floor(play?(elapsed-duration)/cast[j][4]:elapsed/135)
-    const pose=play?frames[phase%frames.length]:[0,1,0,2][phase%4]
-    const flip=play?(seats[partner][0]>px?1:-1):((end[0]<start[0])!==home?-1:1)
+    const phase=Math.floor(play?(elapsed-duration)*36/hold:elapsed/135)
+    const pose=[0,1,0,2][phase%4]
+    const listener=resting[partner].isConnected?resting[partner]:seatNodes[partner].node
+    const flip=play?(parseFloat(listener.style.left)*5.2>px?1:-1):((end[0]<start[0])!==home?-1:1)
     if(!node.isConnected)$('world').append(node)
     seatNodes[j].node.classList.add('wandering')
     const answering=play&&elapsed-duration>2600
     node.classList.toggle('play',play&&!answering);node.classList.toggle('selected',chosen===id)
-    if(answering&&!reply.isConnected)seatNodes[partner].node.append(reply)
+    if(answering&&reply.parentNode!==listener)listener.append(reply)
     if(!answering)reply.remove()
     node.style.left=`${px/5.2}%`;node.style.top=`${py/3.26}%`
     const art=node.firstChild
-    art.style.backgroundPosition=`${j*20}% ${pose*100/7}%`
-    art.style.transform=`translateY(${pose===4?'-13%':pose===6?'-5%':'0%'}) scaleX(${flip})`
-    if(j<2&&px>=245&&px<=353){
+    art.classList.toggle('antic',play)
+    art.style.backgroundPosition=play?`${phase%12*100/11}% ${row*100/14}%`:`${j*20}% ${pose*100/7}%`
+    art.style.transform=`scaleX(${flip})`
+    if(!play&&j<2&&px>=245&&px<=353){
       const y=100+(41.5+.43*px-py)/(.562*t.ratio)
       art.style.clipPath=`polygon(0 0,100% 0,100% ${y+flip*16}%,0 ${y-flip*16}%)`
     }else art.style.clipPath=''
     return true
   })
-  if(breaks&&now>=nextBreak&&!trips.length){
+  if(!trips.length&&breaks&&resting.some((node,j)=>!node.isConnected&&agent(6*floor()+j).status==='idle'))draw()
+  if(breaks&&now>=nextBreak&&!trips.length&&!document.querySelector('dialog[open]')){
+    nextBreak=now+cooldown()
     startTrip(now)
-    nextBreak=now+2600+Math.random()*2400
   }
 }
 draw();showBreaks();setInterval(animate,50)
