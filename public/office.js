@@ -5,7 +5,17 @@ document.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=icon(e.dataset.i
 document.querySelector('.crumb').textContent='/　 Agent clubroom'
 const roles=['opencode','antigravity','dev','qa','res','designer','pm','arch','ops','gate','codex','claude']
 const titles=['OpenCode','Antigravity','Developer','QA','Research','Designer','Manager','Architect','DevOps','Review','Codex','Claude']
-const names=['Momo','Ren','Mika','Yui','Rin','Sora','Leo','Ava','Rae','Finn','Kai','Oli']
+const cast=[
+  ['Komaro Michinoku','General affairs','Sleepy, earnest and brilliant at math. Saves half her anpan for Ume.',32,560],
+  ['Ume Mizunoe','Secretary','A literary ace. Can proofread a speech in minutes but needs Komaro’s help with algebra.',23,460],
+  ['Tan Otori','Public relations','A gifted tech whiz. He can get a prank trending before the council votes on it.',13,245],
+  ['Hisako Kotobuki','President','A dependable athlete who can address the entire school more easily than she can ask Ume out.',15,330],
+  ['Arisu Terui','Treasurer','Looks after everyone. Her politest smile usually means Tan owes her an explanation.',21,520],
+  ['Ms. Hiratsuka','Faculty adviser','A laid-back biology teacher. Often late, but never forgets a promise to a student.',34,650]
+]
+// ABEMA character profiles. No verified measurement for the adviser.
+const heights=[131,175,148,160,167,null]
+const stature=j=>(heights[j]??160)/160
 const tasks=['Implement the map comparison view','Review the new office layout','Build the data import pipeline','Check desktop and mobile layouts','Compare cluster stability scores','Design the new map legend','Plan the next release','Review the event stream design','Prepare a local release build','Audit the release checklist','Refactor the sidebar','Check the latest notes']
 const examples=['Reviewed the current implementation.','Checking the next step against the project requirements.','Opened the workspace and loaded the task.']
 const demo=roles.map((id,i)=>{
@@ -13,11 +23,13 @@ const demo=roles.map((id,i)=>{
   return {status,events:[status==='blocked'?'Waiting for review before continuing.':status==='idle'?'Paused after the last check.':tasks[i],...examples].map((text,j)=>({status:j?'working':status,text,time:Date.now()-1000*(12+i*7+93*j)}))}
 })
 let sample=localStorage.nightshiftMode==='demo',data={},online=false,chosen=0,scale=1,x=0,y=0,drag
+const seatNodes=[]
 const floor=()=>Math.floor(chosen/6)
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const trim=(s,n)=>s.length>n?s.slice(0,n-1)+'…':s
 const agent=i=>sample?demo[i]:data.office?.[roles[i]]||{status:'idle',events:[]}
-const name=i=>sample?names[i]:(agent(i).label||titles[i])
+const shortName=i=>cast[i%6][0].split(' ')[i%6===5?1:0]
+const name=i=>sample?shortName(i):(agent(i).label||titles[i])
 const tagName=i=>trim(name(i),18)
 const pad=n=>String(n).padStart(2,'0')
 const avatar=i=>`<img class="portrait" src="avatar${i%6}.png" alt="">`
@@ -29,22 +41,38 @@ function draw(){
   $('floor').textContent=`Floor ${f+1} / 2`
   $('floorName').textContent=f?'Art club':'Code club'
   $('world').style.backgroundImage=`url(room${f}.png)`
-  $('world').replaceChildren();$('roster').replaceChildren()
+  // Seats are built once and updated in place. Recreating them on every
+  // draw() would restart each member's CSS animation (snapping the pose
+  // back to sitting) and detach recess walkers for a frame.
+  if(!seatNodes.length){
+    for(let j=0;j<6;j++){
+      const node=document.createElement('button')
+      const u=(j%3-1)*85,v=j<3?-59:59
+      node.className='seat '+(j<3?'far ':'near ')+'idle'
+      node.style.left=(260+u-v)/5.2+'%'
+      node.style.top=(172+.43*(u+v))/3.26+'%'
+      node.style.setProperty('--column',`${j*20}%`)
+      node.style.setProperty('--stature',stature(j))
+      node.style.setProperty('--offset',`${-j*.19}s`)
+      node.innerHTML=`<span class="laptop"></span><span class="member"></span><span class="tag"><i></i><span></span></span>`
+      node.onclick=()=>choose(j+6*floor())
+      $('world').append(node)
+      seatNodes.push({node,name:node.querySelector('.tag span')})
+    }
+  }
+  $('roster').replaceChildren()
   let count=0
   for(let j=0;j<6;j++){
-    const i=j+6*f,a=agent(i),state=`${a.status}${chosen===i?' selected':''}`
-    const node=document.createElement('button')
-    const u=(j%3-1)*85,v=j<3?-59:59
+    const i=j+6*f,a=agent(i)
+    const trip=trips.find(t=>t.j===j)
+    const wandering=!!trip&&Math.floor(trip.id/6)===f
+    if(trip&&!wandering)trip.node.remove()
+    const state=`${a.status}${chosen===i?' selected':''}${wandering?' wandering':''}`
+    const node=seatNodes[j].node
     node.className='seat '+(j<3?'far ':'near ')+state
-    node.style.left=(260+u-v)/5.2+'%'
-    node.style.top=(172+.43*(u+v))/3.26+'%'
-    node.style.setProperty('--column',`${j*20}%`)
-    node.style.setProperty('--offset',`${-j*.19}s`)
     node.setAttribute('aria-label',`${name(i)}: ${a.status}`)
     node.title=name(i)
-    node.innerHTML=`<span class="laptop"></span><span class="member"></span><span class="tag"><i></i>${esc(tagName(i))}</span>`
-    node.onclick=()=>choose(i)
-    $('world').append(node)
+    seatNodes[j].name.textContent=tagName(i)
     const card=document.createElement('button')
     card.className='card '+state
     card.title=name(i)
@@ -56,7 +84,14 @@ function draw(){
   const a=agent(chosen),ev=a.events
   const sub=!sample&&a.label?` · ${titles[chosen]}`:''
   $('details').innerHTML=`<div class="profile">${avatar(chosen)}<div><h3>${esc(name(chosen))}</h3><div class="row"><span class="badge ${a.status}"><i></i>${a.status}</span><span class="meta">Desk ${pad(chosen+1)}${sub}</span></div></div></div>
-  <h4>${sample?'ASSIGNMENT':'LATEST SIGNAL'}</h4><p id="task"></p><div class="feed"><h2>${icon('camera')} Work snapshots</h2></div>`
+  <h4>${sample?'ASSIGNMENT':'LATEST SIGNAL'}</h4><p id="task"></p>
+  <div class="bio"><b>${cast[chosen%6][0]}</b>${heights[chosen%6]?` · ${heights[chosen%6]} cm`:''}<br>${cast[chosen%6][1]}<p>${cast[chosen%6][2]}</p><button id="scene">▶ Play character scene</button></div>
+  <div class="feed"><h2>${icon('camera')} Work snapshots</h2></div>`
+  $('scene').disabled=!sample&&a.status!=='idle'
+  $('scene').onclick=()=>{
+    trips.forEach(stopTrip);trips=[]
+    startTrip(performance.now(),chosen%6)
+  }
   $('task').textContent=sample?titles[chosen]+' · '+tasks[chosen]:ev[0]?.text||'No activity reported yet.'
   if(!ev.length){
     const p=document.createElement('p')
@@ -114,19 +149,40 @@ function clock(){$('clock').textContent=format(Date.now())+'   ·   Local time'}
 // Recess is cosmetic: it never writes to the server or the signal history.
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 let breaks=localStorage.nightshiftBreaks!=='off'&&!reduced.matches
-const actions=[
-  {text:'pspsps…',frames:[5,5,0,5,5],near:[180,266],far:[316,162]},
-  {text:'I can fly!',frames:[6,6,4,6],near:[157,244],far:[361,179]},
-  {text:'Snack tax!',frames:[7,7,0,7],near:[244,282],far:[274,135]},
-  {text:'1, 2… 87!',frames:[0,4,0,4],near:[159,246],far:[276,144]},
-  {text:'No bugs here.',frames:[0,5,5,3],near:[76,213],far:[361,173]},
-  {text:'Notice me!',frames:[3,0,3,3],near:[244,278],far:[277,144]},
-  {text:'Loading…',frames:[0,5,4,0],near:[158,241],far:[360,177]},
+// Destination, poses, opening line, other seat, reply. Original recess dialogue.
+const scenes=[
+  [
+    [[276,143],[7,7,5,7],'…Half an anpan?',1,'You keep the bigger half.'],
+    [[276,138],[0,5,0,3],'…It’s 42.',1,'I’m still writing the question.'],
+    [[273,146],[3,0,5,5],'…Dropped the forms.',3,'I’ve got the other end!']
+  ],[
+    [[277,137],[7,7,7,0],'“A quiet afternoon…”',2,'Want me to fix that?'],
+    [[360,179],[7,0,3,0],'Who edited my minutes?',2,'Now they rhyme!'],
+    [[276,145],[7,7,0,5],'Why are there letters in math?',0,'…Move x to the left.']
+  ],[
+    [[360,179],[7,7,3,7],'New poster. Mostly me.',4,'And who paid for it?'],
+    [[360,175],[7,3,6,7],'Smile! We’re live!',1,'We’re in a meeting!'],
+    [[274,143],[7,7,6,3],'I automated roll call.',4,'It marked you late.']
+  ],[
+    [[158,242],[7,3,7,3],'I’ll take both shifts!',1,'You already took three.'],
+    [[158,237],[0,4,0,4],'Warm-up lap, everyone!',5,'I’ll time you. From here.'],
+    [[244,271],[7,3,0,5],'Ume, are you free…?',1,'To proofread? Of course.']
+  ],[
+    [[244,277],[7,7,7,0],'Tan. One tiny question.',2,'I can explain the drone.'],
+    [[158,242],[7,7,3,7],'Your lunch is covered.',0,'…Thank you.'],
+    [[244,276],[7,7,0,7],'No receipt, no refund.',2,'What about a selfie?']
+  ],[
+    [[244,277],[7,7,5,7],'Five more minutes…',3,'That was the whole meeting.'],
+    [[244,274],[7,0,3,0],'I promised you a seedling.',0,'…You remembered.'],
+    [[158,241],[7,7,0,7],'That’s a beetle, Tan.',2,'Then why is it in my code?']
+  ]
 ]
+const turns=Array(6).fill(0)
 let trips=[],nextBreak=0,cursor=0
-const shuffle=[4,1,3,2,5,0]
+const shuffle=[2,4,1,0,3,5]
 function stopTrip(t){
   t.node.remove()
+  t.reply.remove()
   $('world').children[t.j]?.classList.remove('wandering')
 }
 function showBreaks(){
@@ -135,54 +191,61 @@ function showBreaks(){
   if(!breaks){trips.forEach(stopTrip);trips=[]}
 }
 $('breaks').onclick=()=>{breaks=!breaks;localStorage.nightshiftBreaks=breaks?'on':'off';nextBreak=0;showBreaks()}
-function startTrip(now){
+function startTrip(now,requested){
   for(let tries=0;tries<6;tries++){
-    const j=shuffle[cursor++%6],id=floor()*6+j,far=j<3
-    if(agent(id).status!=='idle'||trips.some(t=>t.far===far))continue
+    const j=requested??shuffle[cursor++%6],id=floor()*6+j,far=j<3
+    if(agent(id).status!=='idle'&&!(sample&&requested!==undefined))continue
     const u=(j%3-1)*85,v=far?-59:59
     const start=[260+u-v,192+.43*(u+v)]
-    const possible=actions.filter(a=>(a!==actions[0]||j===4)&&Math.abs(a[far?'far':'near'][0]-start[0])>18)
-    const act=possible[Math.floor(Math.random()*possible.length)]
-    const end=act[far?'far':'near']
+    const [end,frames,line,partner,answer]=scenes[j][turns[j]++%scenes[j].length]
+    const reply=document.createElement('span')
+    reply.className='reply';reply.textContent=shortName(partner)+': '+answer
     const node=document.createElement('button')
     node.className='walker idle '+(far?'far':'near')
-    node.innerHTML=`<span class="pose"></span><span class="tag"><i></i>${esc(tagName(id))}</span><span class="joke">${act.text}</span>`
+    // Komaro's standing art spans 65 pixels, the others span 64.
+    const ratio=stature(j)*(j===0?64/65:1)
+    node.style.width=`${9.7*ratio}%`
+    node.innerHTML=`<span class="pose"></span><span class="tag"><i></i>${esc(tagName(id))}</span><span class="joke">${shortName(j)}: ${line}</span>`
     node.setAttribute('aria-label',name(id)+' on recess')
     node.onclick=()=>choose(id)
-    trips.push({id,j,node,start,end,far,act,at:now,duration:Math.hypot(end[0]-start[0],end[1]-start[1])*22+450,sample})
+    trips.push({id,j,node,start,end,far,frames,partner,reply,ratio,at:now,duration:Math.hypot(end[0]-start[0],end[1]-start[1])*cast[j][3]+400,sample})
     return
   }
 }
 function animate(){
-  if(!breaks||document.hidden)return
+  if((!breaks&&!trips.length)||document.hidden)return
   const now=performance.now()
   trips=trips.filter(t=>{
-    const {id,j,node,start,end,far,act,duration}=t
-    const elapsed=now-t.at,hold=3100
-    if(agent(id).status!=='idle'||Math.floor(id/6)!==floor()||sample!==t.sample||elapsed>=2*duration+hold){
+    const {id,j,node,start,end,far,frames,duration,partner,reply}=t
+    const elapsed=now-t.at,hold=5400
+    if((!sample&&agent(id).status!=='idle')||Math.floor(id/6)!==floor()||sample!==t.sample||elapsed>=2*duration+hold){
+      nextBreak=now+1600
       stopTrip(t);return false
     }
     const home=elapsed>duration+hold,play=elapsed>=duration&&!home
     const progress=Math.min(1,home?(2*duration+hold-elapsed)/duration:elapsed/duration)
     const px=start[0]+(end[0]-start[0])*progress
     const py=start[1]+(end[1]-start[1])*progress+(far?-7:10)*Math.sin(Math.PI*progress)
-    const phase=Math.floor(elapsed/(play?260:130))
-    const pose=play?act.frames[phase%act.frames.length]:[0,1,0,2][phase%4]
-    const flip=play?(act===actions[0]?1:Math.floor(phase/4)%2?1:-1):((end[0]<start[0])!==home?-1:1)
+    const phase=Math.floor(play?(elapsed-duration)/cast[j][4]:elapsed/135)
+    const pose=play?frames[phase%frames.length]:[0,1,0,2][phase%4]
+    const flip=play?(partner%3*85+(partner<3?234:116)>px?1:-1):((end[0]<start[0])!==home?-1:1)
     if(!node.isConnected)$('world').append(node)
     $('world').children[j].classList.add('wandering')
-    node.classList.toggle('play',play);node.classList.toggle('selected',chosen===id)
+    const answering=play&&elapsed-duration>2600
+    node.classList.toggle('play',play&&!answering);node.classList.toggle('selected',chosen===id)
+    if(answering&&!reply.isConnected)seatNodes[partner].node.append(reply)
+    if(!answering)reply.remove()
     node.style.left=`${px/5.2}%`;node.style.top=`${py/3.26}%`
     const art=node.firstChild
     art.style.backgroundPosition=`${j*20}% ${pose*100/7}%`
     art.style.transform=`translateY(${pose===4?'-13%':pose===6?'-5%':'0%'}) scaleX(${flip})`
     if(far){
-      const y=(15+.43*px-py+65)/.65
+      const y=100+(15+.43*px-py)/(.65*t.ratio)
       art.style.clipPath=`polygon(0 0,100% 0,100% ${y+flip*16}%,0 ${y-flip*16}%)`
     }
     return true
   })
-  if(now>=nextBreak&&trips.length<2){
+  if(breaks&&now>=nextBreak&&!trips.length){
     startTrip(now)
     nextBreak=now+2600+Math.random()*2400
   }

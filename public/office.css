@@ -60,4 +60,11 @@ footer{height:48px;color:#85859c}dialog{width:min(440px,95vw);padding:0;box-shad
 .walker .joke{display:none}
 .walker.play .joke{display:block;position:absolute;bottom:103%;left:50%;transform:translateX(-50%);font-size:clamp(10px,1.55cqw,14px);white-space:nowrap;padding:4px 9px;border:1px solid #46314a;border-radius:8px;background:#fff1d8;color:#352836;font-weight:700;box-shadow:0 2px 0 #30203650}
 .walker.play .tag{display:none}
+.bio{font-size:12px;line-height:1.5;color:#bbb2df;background:#211f32;border-radius:10px;margin-top:14px;padding:12px}
+.bio p{font-size:12px;margin-top:4px;color:#dad8e6}
+#scene{padding:5px 0;margin-top:5px;font-size:12px;color:#9be6d3}
+.seat .reply{position:absolute;left:50%;transform:translateX(-50%);background:#e7fff5;color:#243644;padding:5px 8px;box-shadow:0 2px 0 #201b35;border-radius:8px;font-weight:600;font-size:clamp(10px,1.5cqw,14px);bottom:104%}
+.seat:has(.reply){z-index:6}.seat:has(.reply) .tag{display:none}
+.walker.play .joke,.seat .reply{width:max-content;max-width:32cqw;white-space:normal}
+.seat .member{scale:var(--stature);transform-origin:center 80%}
 @media(max-width:550px){#breaks{font-size:10px;padding:6px}.bottom .right{gap:4px}.bottom{padding:0 8px}.bottom .nav button{width:19px}.bottom #reset{width:43px}}

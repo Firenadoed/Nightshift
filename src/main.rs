@@ -314,6 +314,72 @@ fn find_app_browser()->Option<PathBuf>{
     }
     candidates.into_iter().find(|p|p.is_file())
 }
+fn server_ready(port:u16)->bool{
+    use std::net::{SocketAddr,TcpStream};
+    for _ in 0..50{
+        let addr=SocketAddr::from(([127,0,0,1],port));
+        if TcpStream::connect_timeout(&addr,Duration::from_millis(200)).is_ok(){return true}
+        thread::sleep(Duration::from_millis(100));
+    }
+    false
+}
+fn app_window_exists()->bool{
+    if cfg!(not(windows)){return false}
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        type HWND=*mut c_void;
+        type WNDENUMPROC=unsafe extern "system" fn(HWND,isize)->i32;
+        #[link(name="user32")]
+        unsafe extern "system"{
+            fn EnumWindows(cb:WNDENUMPROC,lparam:isize)->i32;
+            fn IsWindowVisible(hwnd:HWND)->i32;
+            fn GetWindowTextLengthW(hwnd:HWND)->i32;
+            fn GetWindowTextW(hwnd:HWND,buf:*mut u16,max:i32)->i32;
+            fn GetClassNameW(hwnd:HWND,buf:*mut u16,max:i32)->i32;
+        }
+        unsafe extern "system" fn check(hwnd:HWND,lparam:isize)->i32{
+            unsafe{
+                if IsWindowVisible(hwnd)==0{return 1}
+                let len=GetWindowTextLengthW(hwnd);
+                if len<=0{return 1}
+                let mut buf=vec![0u16;(len+1) as usize];
+                if GetWindowTextW(hwnd,buf.as_mut_ptr(),buf.len() as i32)<=0{return 1}
+                let title=String::from_utf16_lossy(&buf[..len as usize]);
+                // Only Edge/Chrome windows count: other windows (Explorer
+                // folders, terminals, OpenCode) may also mention Nightshift.
+                let mut cls=[0u16;64];
+                let clen=GetClassNameW(hwnd,cls.as_mut_ptr(),cls.len() as i32);
+                let class=if clen>0{String::from_utf16_lossy(&cls[..clen as usize])}else{String::new()};
+                if class=="Chrome_WidgetWin_1"&&title.contains("Nightshift"){*(lparam as *mut bool)=true;return 0}
+                1
+            }
+        }
+        let mut found=false;
+        unsafe{EnumWindows(check,&mut found as *mut bool as isize)};
+        return found
+    }
+    #[allow(unreachable_code)]
+    false
+}
+fn wait_for_window_close(child:Option<&mut Child>){
+    // Edge may hand off to an existing process: the launcher can exit while
+    // the app window lives on in another process. Keep the server up while
+    // the Nightshift window exists; only quit once it has been seen and gone.
+    // With no child (default-browser fallback) the child is never done, so
+    // disappearance of a seen window is still detected the same way.
+    let mut child=child;
+    let mut seen=false;
+    let mut missing=0;
+    let mut waited=0;
+    loop{
+        thread::sleep(Duration::from_millis(500));
+        let child_done=child.as_deref_mut().is_some_and(|c|matches!(c.try_wait(),Ok(Some(_))));
+        if app_window_exists(){seen=true;missing=0;waited=0}
+        else if seen{missing+=1;if missing>=3{break}}
+        else if child_done{waited+=1;if waited>=20{break}}
+    }
+}
 fn open_app_window(url:&str)->Option<Child>{
     let exe=find_app_browser()?;
     let profile=env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(||env::temp_dir()).join("Nightshift/profile");
@@ -332,7 +398,7 @@ fn main(){
     let server=match Server::http(("127.0.0.1",port)){
         Ok(s)=>s,
         Err(_)=>{ // Already running: just open a window on the live instance.
-            if !headless{let _=open_app_window(&url);}
+            if !headless{server_ready(port);let _=open_app_window(&url);}
             return
         }
     };
@@ -348,12 +414,17 @@ fn main(){
     if headless{
         println!("Nightshift clubroom  {url}\nCtrl+C stops the server.");
         loop{thread::park()}
-    }else if let Some(mut child)=open_app_window(&url){
-        // The dedicated-profile app window exits when closed; mirror that.
-        let _=child.wait();
     }else{
-        // Last resort (no Edge/Chrome): default browser, server stays up.
-        let _=Command::new("explorer.exe").arg(&url).spawn();
-        loop{thread::park()}
+        // Start fully automatically for non-technical users: server is
+        // already listening above; only open the window once it answers,
+        // and keep serving until that window is closed.
+        server_ready(port);
+        if let Some(mut child)=open_app_window(&url){
+            wait_for_window_close(Some(&mut child));
+        }else{
+            // Last resort (no Edge/Chrome): default browser window.
+            let _=Command::new("explorer.exe").arg(&url).spawn();
+            wait_for_window_close(None);
+        }
     }
 }

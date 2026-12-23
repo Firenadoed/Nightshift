@@ -186,8 +186,14 @@ def sprite(i,frame):
   else:
    box(x-1,y,5,6,'#fff8e8',None);box(x,y,4,6,ink,None);box(x+1,y+3,2,2,eye,None)
    line([(x-2,y),(x+3,y)],ink,2);box(x,y+1,2,2,'white',None)
+   if i==0:
+    box(x-2,y-1,6,3,skin,None);box(x-2,y+2,6,1,ink,None)
+   if i==2 and x==31:
+    box(x-2,y-1,7,7,skin,None);line([(x+2,y+1),(x-1,y+3),(x+2,y+4)],ink)
+   if i==5:box(x-2,y-1,6,2,skin,None)
   line([(x-2,y+7),(x,y+7)],'#fa9b8f')
  line([(27,27+bob),(29,27+bob)],'#a3555e')
+ if i in (2,3,4):line([(26,26+bob),(28,28+bob),(30,26+bob)],'#984346')
  if i==1:
   for x in (17,29):box(x,17+bob,9,9,None)
   line([(25,21+bob),(29,21+bob)],ink)
@@ -250,7 +256,7 @@ preview[0].save(work/'Club preview.gif',save_all=True,append_images=preview[1:],
 
 def walk(i,f):
  canvas(56,72)
- # Standing, two strides, waving, jumping, crouching, arms out, holding a snack.
+ # Standing, two strides, waving, jumping, crouching, arms out, signature prop.
  top=['#fff0df','#343144','#91a45c','#fff3d9','#fff3df','#ece6ea'][i]
  bottom=['#37425a','#2d2939','#3c3445','#354451','#343c52','#8d6158'][i]
  sock=['#3c2e3f','#363048','#352938','#fff5dc','#f8e4d8','#8d6158'][i]
@@ -287,7 +293,26 @@ def walk(i,f):
   poly([(9,18+h),(6,24+h),(5,38+h),(2,45+h),(11,41+h),(14,22+h)],'#fba699')
   line([(10,24+h),(8,38+h)],'#ffcead',2)
  if f==7:
-  oval(35,25,11,11,'#ffa25c');box(39,29,3,3,'#8d5542',None)
+  if i==0:
+   oval(34,26,14,10,'#e59255');line([(37,28),(43,28)],'#ffdb95',2)
+   for x in [38,40,42]:g.point((x,30),'#945337')
+  elif i==1:
+   poly([(26,29),(34,31),(43,28),(43,40),(34,42),(26,40)],'#984b51')
+   line([(27,30),(34,32),(42,29)],'#fff6cc',2);line([(34,32),(34,41)],'#4b324e')
+  elif i==2:
+   box(35,16,12,18,'#61657e');box(37,18,8,12,'#8fe9df')
+   line([(48,17),(53,13)],'#ffdf69',2);line([(49,21),(54,22)],'#ffeb99')
+  elif i==3:
+   box(29,27,15,16,'#ffbc64');box(31,29,11,12,'#fffae0')
+   for y in [31,34,37]:line([(33,y),(39,y)],'#546484')
+   box(34,26,6,4,'#7a6271')
+  elif i==4:
+   box(30,26,14,17,'#426a64');box(32,28,10,5,'#adf8c2')
+   for x in [33,36,39]:
+    for y in [34,37,40]:box(x,y,2,2,'#ffcf69' if x==39 else '#f3eecf',None)
+  else:
+   oval(42,31,8,8,'#f9e8c8');box(33,28,12,13,'#d8d1e2');oval(33,27,12,5,'#794c42')
+   line([(40,24),(38,22),(40,18)],'#fce6cf')
  if f==3:line([(47,14),(49,10)],'#ffef9b',2)
  return im.copy()
 walksheet=Image.new('RGBA',(336,576))
