@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page = browser.new_page()
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
-        page.goto(url)
+        page.goto(url, wait_until='domcontentloaded')
         page.wait_for_function('data.connections?.local_voice && data.connections.folders===1')
         page.click('#obj-connect')
         page.click('#voice-test')

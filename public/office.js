@@ -36,6 +36,12 @@ const demo=defaultRoster.map((d,i)=>{
 })
 let sample=localStorage.nightshiftMode==='demo',data={},online=false,chosen=0,scale=1,x=0,y=0,drag,defaultClubMd=''
 const seatNodes=[]
+// Seat centers and walking origins in the 520×326 council room.
+// Keep desk IDs stable when moving the cast between pieces of furniture.
+const seats=[
+  [278,145],[336,166],[382,226],
+  [174,129],[173,201],[242,230]
+]
 const floor=()=>Math.floor(chosen/6)
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const trim=(s,n)=>s.length>n?s.slice(0,n-1)+'…':s
@@ -47,6 +53,10 @@ const pad=n=>String(n).padStart(2,'0')
 const avatar=i=>`<img class="portrait" src="avatar${i%6}.png" alt="">`
 for(let k=0;k<6;k++){const img=new Image();img.src=`avatar${k}.png`}
 const format=t=>new Date(t).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',second:'2-digit'})
+const formatDateTime=t=>{
+  const d=new Date(t)
+  return d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})+' · '+d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})
+}
 
 // Only use displayed task titles and known action labels, never tool arguments.
 function workLine(a,facts={}){
@@ -160,10 +170,11 @@ function draw(){
   if(!seatNodes.length){
     for(let j=0;j<6;j++){
       const node=document.createElement('button')
-      const u=(j%3-1)*85,v=j<3?-59:59
+      const [x,y]=seats[j]
       node.className='seat '+(j<3?'far ':'near ')+'idle'
-      node.style.left=(260+u-v)/5.2+'%'
-      node.style.top=(172+.43*(u+v))/3.26+'%'
+      node.dataset.place=['meeting','meeting','studio','president','meeting','meeting'][j]
+      node.style.left=x/5.2+'%'
+      node.style.top=y/3.26+'%'
       node.style.setProperty('--column',`${j*20}%`)
       node.style.setProperty('--stature',stature(j))
       node.style.setProperty('--offset',`${-j*.19}s`)
@@ -368,6 +379,7 @@ $('cm-coding').onclick=()=>switchClubMode('coding')
 
 // Room object actions
 $('obj-floor').onclick=()=>choose((chosen+6)%12)
+$('obj-window').onclick=$('obj-floor').onclick
 $('obj-connect').onclick=()=>$('settings').showModal()
 $('obj-mode').onclick=()=>{sample=!sample;localStorage.nightshiftMode=sample?'demo':'live';draw()}
 $('obj-club').onclick=async()=>{
@@ -391,9 +403,10 @@ $('close').onclick=()=>$('settings').close()
 $('club-close').onclick=()=>$('club-dialog').close()
 $('agent-close').onclick=()=>$('agent-dialog').close()
 $('board-close').onclick=()=>$('board-dialog').close()
+$('lightbox-close').onclick=()=>$('img-lightbox').close()
 $('prev').onclick=()=>choose(6*floor()+(chosen+5)%6,true)
 $('next').onclick=()=>choose(6*floor()+(chosen+1)%6,true)
-for(const id of ['settings','club-dialog','agent-dialog','board-dialog']){
+for(const id of ['settings','club-dialog','agent-dialog','board-dialog','img-lightbox']){
   $(id).onclick=e=>{if(e.target===$(id))$(id).close()}
 }
 
@@ -510,6 +523,7 @@ function renderBoard(){
   for(const p of list){
     const el=document.createElement('div')
     const dets=Array.isArray(p.details)?p.details:[]
+    const imgs=Array.isArray(p.images)?p.images:[]
     const isOpen=openPosts.has(p.id)
     el.className='post'+(isOpen?' open':'')
     el.tabIndex=0
@@ -523,8 +537,16 @@ function renderBoard(){
         return `<div class="detail-row"><span class="dtag ${cls}">${tag}</span><span>${esc(txt)}</span></div>`
       }).join('')
       :`<div class="detail-empty">Thread #${esc(p.thread||'General')} · Desk ${pad(p.desk_index+1)} (${esc(p.agent)}) — No files or commands recorded on this update yet.</div>`
-    el.innerHTML=`<div class="post-head">${avatar(p.desk_index)}<div class="post-author"><b>${esc(p.role)}</b><span class="meta">Desk ${pad(p.desk_index+1)} · ${esc(p.agent)}${tbadge}</span></div><div class="post-right"><span class="badge ${esc(p.status)}"><i></i>${esc(p.status)}</span><time>${format(p.time)}</time></div></div><div class="post-body"></div><div class="post-foot"><span class="post-toggle">${detLabel} ${isOpen?'▴':'▾'}</span></div><div class="post-details">${detHtml}</div>`
+    const mediaHtml=imgs.length?`<div class="post-media">${imgs.map(m=>`<img src="/api/media/${encodeURIComponent(m)}" alt="${esc(m)}" loading="lazy">`).join('')}</div>`:''
+    el.innerHTML=`<div class="post-head">${avatar(p.desk_index)}<div class="post-author"><b>${esc(p.role)}</b><span class="meta">Desk ${pad(p.desk_index+1)} · ${esc(p.agent)}${tbadge}</span></div><div class="post-right"><span class="badge ${esc(p.status)}"><i></i>${esc(p.status)}</span><time>${formatDateTime(p.time)}</time></div></div><div class="post-body"></div>${mediaHtml}<div class="post-foot"><span class="post-toggle">${detLabel} ${isOpen?'▴':'▾'}</span></div><div class="post-details">${detHtml}</div>`
     el.querySelector('.post-body').textContent=p.body
+    el.querySelectorAll('.post-media img').forEach(img=>{
+      img.onclick=e=>{
+        e.stopPropagation()
+        $('lightbox-img').src=img.src
+        $('img-lightbox').showModal()
+      }
+    })
     const toggle=()=>{
       if(openPosts.has(p.id))openPosts.delete(p.id)
       else openPosts.add(p.id)
@@ -691,29 +713,29 @@ const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 let breaks=localStorage.nightshiftBreaks!=='off'&&!reduced.matches
 const scenes=[
   [
-    [[276,143],[7,7,5,7],'…Half an anpan?',1,'You keep the bigger half.'],
-    [[276,138],[0,5,0,3],'…It’s 42.',1,'I’m still writing the question.'],
-    [[273,146],[3,0,5,5],'…Dropped the forms.',3,'I’ve got the other end!']
+    [[315,170],[7,7,5,7],'…Half an anpan?',1,'You keep the bigger half.'],
+    [[304,158],[0,5,0,3],'…It’s 42.',1,'I’m still writing the question.'],
+    [[246,138],[3,0,5,5],'…Dropped the forms.',3,'I’ve got the other end!']
   ],[
-    [[277,137],[7,7,7,0],'“A quiet afternoon…”',2,'Want me to fix that?'],
-    [[360,179],[7,0,3,0],'Who edited my minutes?',2,'Now they rhyme!'],
-    [[276,145],[7,7,0,5],'Why are there letters in math?',0,'…Move x to the left.']
+    [[381,191],[7,7,7,0],'“A quiet afternoon…”',2,'Want me to fix that?'],
+    [[390,198],[7,0,3,0],'Who edited my minutes?',2,'Now they rhyme!'],
+    [[312,165],[7,7,0,5],'Why are there letters in math?',0,'…Move x to the left.']
   ],[
-    [[360,179],[7,7,3,7],'New poster. Mostly me.',4,'And who paid for it?'],
-    [[360,175],[7,3,6,7],'Smile! We’re live!',1,'We’re in a meeting!'],
-    [[274,143],[7,7,6,3],'I automated roll call.',4,'It marked you late.']
+    [[419,207],[7,7,3,7],'New poster. Mostly me.',4,'And who paid for it?'],
+    [[388,198],[7,3,6,7],'Smile! We’re live!',1,'We’re in a meeting!'],
+    [[408,201],[7,7,6,3],'I automated roll call.',4,'It marked you late.']
   ],[
-    [[158,242],[7,3,7,3],'I’ll take both shifts!',1,'You already took three.'],
-    [[158,237],[0,4,0,4],'Warm-up lap, everyone!',5,'I’ll time you. From here.'],
-    [[244,271],[7,3,0,5],'Ume, are you free…?',1,'To proofread? Of course.']
+    [[115,182],[7,3,7,3],'I’ll take both shifts!',1,'You already took three.'],
+    [[84,201],[0,4,0,4],'Warm-up lap, everyone!',5,'I’ll time you. From here.'],
+    [[220,132],[7,3,0,5],'Ume, are you free…?',1,'To proofread? Of course.']
   ],[
-    [[244,277],[7,7,7,0],'Tan. One tiny question.',2,'I can explain the drone.'],
-    [[158,242],[7,7,3,7],'Your lunch is covered.',0,'…Thank you.'],
-    [[244,276],[7,7,0,7],'No receipt, no refund.',2,'What about a selfie?']
+    [[210,254],[7,7,7,0],'Tan. One tiny question.',2,'I can explain the drone.'],
+    [[138,221],[7,7,3,7],'Your lunch is covered.',0,'…Thank you.'],
+    [[196,247],[7,7,0,7],'No receipt, no refund.',2,'What about a selfie?']
   ],[
-    [[244,277],[7,7,5,7],'Five more minutes…',3,'That was the whole meeting.'],
-    [[244,274],[7,0,3,0],'I promised you a seedling.',0,'…You remembered.'],
-    [[158,241],[7,7,0,7],'That’s a beetle, Tan.',2,'Then why is it in my code?']
+    [[211,260],[7,7,5,7],'Five more minutes…',3,'That was the whole meeting.'],
+    [[275,274],[7,0,3,0],'I promised you a seedling.',0,'…You remembered.'],
+    [[302,267],[7,7,0,7],'That’s a beetle, Tan.',2,'Then why is it in my code?']
   ]
 ]
 const turns=Array(6).fill(0)
@@ -733,8 +755,7 @@ function startTrip(now,requested){
   for(let tries=0;tries<6;tries++){
     const j=requested??shuffle[cursor++%6],id=floor()*6+j,far=j<3
     if(agent(id).status!=='idle'&&!(sample&&requested!==undefined))continue
-    const u=(j%3-1)*85,v=far?-59:59
-    const start=[260+u-v,192+.43*(u+v)]
+    const start=[seats[j][0],seats[j][1]+23]
     const [end,frames,line,partner,answer]=scenes[j][turns[j]++%scenes[j].length]
     const reply=document.createElement('span')
     reply.className='reply';reply.textContent=shortName(partner)+': '+answer
@@ -742,7 +763,7 @@ function startTrip(now,requested){
     node.className='walker idle '+(far?'far':'near')
     // Komaro's standing art spans 65 pixels, the others span 64.
     const ratio=stature(j)*(j===0?64/65:1)
-    node.style.width=`${9.7*ratio}%`
+    node.style.width=`${8.4*ratio}%`
     node.innerHTML=`<span class="pose"></span><span class="tag"><i></i>${esc(tagName(id))}</span><span class="joke">${shortName(j)}: ${line}</span>`
     node.setAttribute('aria-label',name(id)+' on recess')
     node.onclick=()=>choose(id,true)
@@ -763,10 +784,10 @@ function animate(){
     const home=elapsed>duration+hold,play=elapsed>=duration&&!home
     const progress=Math.min(1,home?(2*duration+hold-elapsed)/duration:elapsed/duration)
     const px=start[0]+(end[0]-start[0])*progress
-    const py=start[1]+(end[1]-start[1])*progress+(far?-7:10)*Math.sin(Math.PI*progress)
+    const py=start[1]+(end[1]-start[1])*progress+(far||j===3?-5:6)*Math.sin(Math.PI*progress)
     const phase=Math.floor(play?(elapsed-duration)/cast[j][4]:elapsed/135)
     const pose=play?frames[phase%frames.length]:[0,1,0,2][phase%4]
-    const flip=play?(partner%3*85+(partner<3?234:116)>px?1:-1):((end[0]<start[0])!==home?-1:1)
+    const flip=play?(seats[partner][0]>px?1:-1):((end[0]<start[0])!==home?-1:1)
     if(!node.isConnected)$('world').append(node)
     seatNodes[j].node.classList.add('wandering')
     const answering=play&&elapsed-duration>2600
@@ -777,10 +798,10 @@ function animate(){
     const art=node.firstChild
     art.style.backgroundPosition=`${j*20}% ${pose*100/7}%`
     art.style.transform=`translateY(${pose===4?'-13%':pose===6?'-5%':'0%'}) scaleX(${flip})`
-    if(far){
-      const y=100+(15+.43*px-py)/(.65*t.ratio)
+    if(j<2&&px>=245&&px<=353){
+      const y=100+(41.5+.43*px-py)/(.562*t.ratio)
       art.style.clipPath=`polygon(0 0,100% 0,100% ${y+flip*16}%,0 ${y-flip*16}%)`
-    }
+    }else art.style.clipPath=''
     return true
   })
   if(breaks&&now>=nextBreak&&!trips.length){

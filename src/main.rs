@@ -139,6 +139,7 @@ struct BoardPost {
     thread: String,
     body: String,
     details: Vec<String>,
+    images: Vec<String>,
 }
 
 impl BoardPost {
@@ -153,6 +154,7 @@ impl BoardPost {
             "thread": self.thread,
             "body": self.body,
             "details": self.details,
+            "images": self.images,
         })
     }
 }
@@ -293,6 +295,7 @@ impl AppState {
         thread_override: Option<&str>,
         body: &str,
         details: Vec<String>,
+        images: Vec<String>,
     ) -> BoardPost {
         let clean_body: String = body.trim().chars().take(2000).collect();
         let desk_index = self.desk_index_of(agent);
@@ -315,6 +318,7 @@ impl AppState {
             thread,
             body: clean_body,
             details,
+            images,
         };
         self.next_post_id += 1;
         self.board_rev += 1;
@@ -388,7 +392,7 @@ impl AppState {
         }) {
             return None;
         }
-        let post = self.add_board_post(id, None, status, thread, &initial, Vec::new());
+        let post = self.add_board_post(id, None, status, thread, &initial, Vec::new(), Vec::new());
         Some((post, t.to_string()))
     }
 
@@ -620,6 +624,61 @@ fn progress_path() -> PathBuf {
         .join("Nightshift/progress.md")
 }
 
+fn media_dir() -> PathBuf {
+    if let Some(p) = env::var_os("NIGHTSHIFT_PROGRESS") {
+        let path = PathBuf::from(p);
+        if let Some(parent) = path.parent() {
+            return parent.join("media");
+        }
+    }
+    nightshift_dir().join("media")
+}
+
+fn is_image_ext(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "gif" | "jpg" | "jpeg" | "webp"))
+}
+
+fn safe_media_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains("..")
+        && !name.contains('/')
+        && !name.contains('\\')
+        && name.len() <= 120
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
+fn ingest_image(raw_path: &str) -> Option<String> {
+    let trimmed = raw_path.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let src = PathBuf::from(trimmed);
+    if !is_image_ext(&src) {
+        return None;
+    }
+    let meta = fs::metadata(&src).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > 10_000_000 {
+        return None;
+    }
+    let dir = media_dir();
+    let _ = fs::create_dir_all(&dir);
+    let base: String = src
+        .file_name()?
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+        .take(64)
+        .collect();
+    let dest_name = format!("{}-{base}", now());
+    let dest = dir.join(&dest_name);
+    fs::copy(&src, &dest).ok()?;
+    Some(dest_name)
+}
+
 fn format_utc(ms: u64) -> String {
     let secs = (ms / 1000) as i64;
     let days = secs.div_euclid(86400);
@@ -662,6 +721,12 @@ fn render_post_md(post: &BoardPost) -> String {
             out.push_str("- ");
             out.push_str(d);
             out.push('\n');
+        }
+    }
+    if !post.images.is_empty() {
+        out.push_str("\n<!-- ns:images -->\n");
+        for img in &post.images {
+            out.push_str(&format!("![{img}](/api/media/{img})\n"));
         }
     }
     out
@@ -714,14 +779,16 @@ fn load_progress_board() -> Vec<BoardPost> {
     let mut cur_role = String::new();
     let mut cur_body: Vec<String> = Vec::new();
     let mut cur_details: Vec<String> = Vec::new();
-    let mut in_details = false;
+    let mut cur_images: Vec<String> = Vec::new();
+    let mut section = 0u8; // 0 = body, 1 = details, 2 = images
     let flush = |posts: &mut Vec<BoardPost>,
                  id: &mut u64,
                  meta: &mut Option<(u64, usize, String, String, String)>,
                  role: &mut String,
                  body: &mut Vec<String>,
                  details: &mut Vec<String>,
-                 in_det: &mut bool| {
+                 images: &mut Vec<String>,
+                 sec: &mut u8| {
         if let Some((time, desk_index, agent, status, thread)) = meta.take() {
             let text = body.join("\n").trim().to_string();
             if !text.is_empty() {
@@ -735,6 +802,7 @@ fn load_progress_board() -> Vec<BoardPost> {
                     thread,
                     body: text,
                     details: details.clone(),
+                    images: images.clone(),
                 });
                 *id += 1;
             }
@@ -742,7 +810,8 @@ fn load_progress_board() -> Vec<BoardPost> {
         role.clear();
         body.clear();
         details.clear();
-        *in_det = false;
+        images.clear();
+        *sec = 0;
     };
     for line in md.lines() {
         let trimmed = line.trim();
@@ -754,7 +823,8 @@ fn load_progress_board() -> Vec<BoardPost> {
                 &mut cur_role,
                 &mut cur_body,
                 &mut cur_details,
-                &mut in_details,
+                &mut cur_images,
+                &mut section,
             );
             continue;
         }
@@ -763,7 +833,11 @@ fn load_progress_board() -> Vec<BoardPost> {
             .and_then(|s| s.strip_suffix("-->"))
         {
             if rest.trim() == "details" {
-                in_details = true;
+                section = 1;
+                continue;
+            }
+            if rest.trim() == "images" {
+                section = 2;
                 continue;
             }
             let mut time = 0u64;
@@ -791,11 +865,21 @@ fn load_progress_board() -> Vec<BoardPost> {
             continue;
         }
         if cur_meta.is_some() {
-            if in_details {
+            if section == 1 {
                 if let Some(item) = trimmed.strip_prefix("- ") {
                     let clean = item.trim();
                     if !clean.is_empty() {
                         cur_details.push(clean.to_string());
+                    }
+                }
+            } else if section == 2 {
+                if let Some(idx) = trimmed.find("(/api/media/") {
+                    let rest = &trimmed[idx + "(/api/media/".len()..];
+                    if let Some(end) = rest.find(')') {
+                        let name = &rest[..end];
+                        if safe_media_name(name) {
+                            cur_images.push(name.to_string());
+                        }
                     }
                 }
             } else {
@@ -810,7 +894,8 @@ fn load_progress_board() -> Vec<BoardPost> {
         &mut cur_role,
         &mut cur_body,
         &mut cur_details,
-        &mut in_details,
+        &mut cur_images,
+        &mut section,
     );
     posts.reverse();
     posts.truncate(200);
@@ -1066,12 +1151,69 @@ fn is_nightshift_trigger(record: &Value) -> bool {
 }
 
 #[derive(Default)]
+struct TurnWork {
+    edits: Vec<String>,
+    cmds: Vec<String>,
+    details: Vec<String>,
+    images: Vec<String>,
+}
+
+impl TurnWork {
+    fn clear(&mut self) {
+        self.edits.clear();
+        self.cmds.clear();
+        self.details.clear();
+        self.images.clear();
+    }
+
+    fn is_empty(&self) -> bool {
+        self.edits.is_empty() && self.cmds.is_empty() && self.images.is_empty()
+    }
+
+    fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if !self.edits.is_empty() {
+            let shown = match self.edits.len() {
+                1 => self.edits[0].clone(),
+                2 => format!("{} and {}", self.edits[0], self.edits[1]),
+                n => format!("{}, {}, and {} more", self.edits[0], self.edits[1], n - 2),
+            };
+            parts.push(format!("updated {shown}"));
+        }
+        if !self.cmds.is_empty() {
+            let shown = if self.cmds.len() == 1 {
+                format!("ran {}", self.cmds[0])
+            } else {
+                format!("ran {} commands (including {})", self.cmds.len(), self.cmds[0])
+            };
+            parts.push(shown);
+        }
+        if self.edits.is_empty() && !self.images.is_empty() {
+            parts.push(format!(
+                "shared {} {}",
+                self.images.len(),
+                if self.images.len() == 1 { "visual" } else { "visuals" }
+            ));
+        }
+        if parts.is_empty() {
+            return String::new();
+        }
+        let mut s = parts.join(" and ");
+        if let Some(first) = s.get_mut(0..1) {
+            first.make_ascii_uppercase();
+        }
+        format!("{s}.")
+    }
+}
+
+#[derive(Default)]
 struct Tracker {
     opted_in: HashSet<String>,
     desks: HashMap<String, (String, Option<String>)>,
     session_threads: HashMap<String, String>,
     pending: HashMap<String, VecDeque<(String, String)>>,
     goals: HashMap<String, String>,
+    turns: HashMap<String, TurnWork>,
     generation: u64,
 }
 
@@ -1187,8 +1329,10 @@ fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value)
     // A shared desk can receive events from multiple sessions. Only pair
     // an action with a title from the same session and request.
     let goal = tracker.goals.entry(session.to_owned()).or_default();
+    let turn = tracker.turns.entry(session.to_owned()).or_default();
     if record["type"] == "USER_INPUT" {
         goal.clear();
+        turn.clear();
     }
     let report = |status: &str, text: &str, title: &str| {
         let logged = {
@@ -1268,6 +1412,34 @@ fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value)
                         continue;
                     }
                     if let Some(detail) = extract_tool_detail(tool, args) {
+                        if let Some(f) = detail.strip_prefix("FILE: Edited ")
+                            && !turn.edits.contains(&f.to_string())
+                            && turn.edits.len() < 8
+                        {
+                            turn.edits.push(f.to_string());
+                        }
+                        if let Some(c) = detail.strip_prefix("CMD: ")
+                            && !turn.cmds.contains(&c.to_string())
+                            && turn.cmds.len() < 6
+                        {
+                            turn.cmds.push(c.to_string());
+                        }
+                        if turn.details.last().map(String::as_str) != Some(detail.as_str())
+                            && turn.details.len() < 20
+                        {
+                            turn.details.push(detail.clone());
+                        }
+                        if let Some(raw_p) = args
+                            .get("Path")
+                            .or_else(|| args.get("TargetFile"))
+                            .or_else(|| args.get("AbsolutePath"))
+                            .or_else(|| args.get("path"))
+                            .and_then(clean_arg)
+                            && turn.images.len() < 4
+                            && let Some(img) = ingest_image(&raw_p)
+                        {
+                            turn.images.push(img);
+                        }
                         state.lock().unwrap().append_detail_to_latest(
                             &desk,
                             pinned_thread.as_deref(),
@@ -1298,6 +1470,25 @@ fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value)
                     report("working", msg, goal);
                 }
             } else if record["content"].is_string() {
+                if !turn.is_empty() {
+                    let raw_sum = turn.summary();
+                    let details = std::mem::take(&mut turn.details);
+                    let images = std::mem::take(&mut turn.images);
+                    turn.clear();
+                    if !raw_sum.is_empty() {
+                        let initial = voice::fallback_board_note(&raw_sum, "done");
+                        let post = state.lock().unwrap().add_board_post(
+                            &desk,
+                            label.as_deref(),
+                            "done",
+                            pinned_thread.as_deref(),
+                            &initial,
+                            details,
+                            images,
+                        );
+                        spawn_board_phrasing(state, Some((post, raw_sum)));
+                    }
+                }
                 if is_lead {
                     emit("idle", "Response recorded");
                 } else {
@@ -1416,6 +1607,7 @@ fn watch(state: State) {
             tracker.session_threads.clear();
             tracker.pending.clear();
             tracker.goals.clear();
+            tracker.turns.clear();
         }
 
         let mut count = 0;
@@ -1714,7 +1906,18 @@ fn respond(mut r: Request, state: &State, port: u16) {
             }
         }
         details.truncate(20);
-        let post = s.add_board_post(&agent, role, status, thread, &initial_body, details);
+        let mut images: Vec<String> = Vec::new();
+        if let Some(arr) = data["images"].as_array() {
+            for v in arr {
+                if let Some(p) = v.as_str()
+                    && images.len() < 4
+                    && let Some(img) = ingest_image(p)
+                {
+                    images.push(img);
+                }
+            }
+        }
+        let post = s.add_board_post(&agent, role, status, thread, &initial_body, details, images);
         if matches!(status, "working" | "idle" | "blocked" | "done") && s.office.contains_key(&agent) {
             let summary = body.lines().next().unwrap_or(body);
             if let Some(a) = s.office.get_mut(&agent) {
@@ -1925,6 +2128,24 @@ fn respond(mut r: Request, state: &State, port: u16) {
             state.lock().unwrap().snapshot().to_string().into_bytes(),
             "application/json",
         )
+    } else if let Some(name) = path.strip_prefix("/api/media/") {
+        if !safe_media_name(name) {
+            let _ = r.respond(Response::empty(400));
+            return;
+        }
+        let file_path = media_dir().join(name);
+        let Ok(bytes) = fs::read(&file_path) else {
+            let _ = r.respond(Response::empty(404));
+            return;
+        };
+        let mime = match name.rsplit('.').next().map(|s| s.to_ascii_lowercase()).as_deref() {
+            Some("png") => "image/png",
+            Some("gif") => "image/gif",
+            Some("jpg") | Some("jpeg") => "image/jpeg",
+            Some("webp") => "image/webp",
+            _ => "application/octet-stream",
+        };
+        (bytes, mime)
     } else if let Some(b) = asset(if path == "/" { "/index.html" } else { path }) {
         let mime = match path.rsplit('.').next() {
             Some("css") => "text/css",
@@ -2100,7 +2321,7 @@ fn main() {
     let state = Arc::new(Mutex::new(AppState::new(club_mode, roster, board)));
     let watcher = state.clone();
     thread::spawn(move || watch(watcher));
-    for _ in 0..4 {
+    for _ in 0..16 {
         let (srv, s) = (server.clone(), state.clone());
         thread::spawn(move || {
             for r in srv.incoming_requests() {

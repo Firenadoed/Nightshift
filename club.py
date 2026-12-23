@@ -1,7 +1,7 @@
 """Nightshift clubroom and pixel animation source. python club.py"""
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageColor, ImageFilter
-import random,math
+import random,math,sys
 out=Path(__file__).parent/'public'
 work=out.parent/'Sprites'
 work.mkdir(exist_ok=True)
@@ -25,118 +25,187 @@ def plant(x,y):
   line([(x,y-13),(a,b+3)],'#95e6ac')
 def scene(f):
  canvas(520,326);r=random.Random(8)
- def iso(u,v):return round(260+u-v),round(202+.43*(u+v))
- a,b,c,d=iso(-122,-122),iso(122,-122),iso(122,122),iso(-122,122)
- for v in [b,d]:
-  poly([v,c,(260,315),(v[0],v[1]+8)],'#453752')
-  line([(v[0],v[1]+3),(260,310)],'#b28791')
- for i in range(24):
-  l=-122+i*244/24
-  for j in range(-1,6):
-   q=max(-122,-122+j*49+12*(i%4))
-   t=min(122,-122+(j+1)*49+12*(i%4))
-   if q>=t:continue
-   col=mix('#c28870' if not f else '#836886','#594465',r.random()*.28+.04)
-   poly([iso(q,l),iso(t,l),iso(t,l+10.3),iso(q,l+10.3)],col,'#796079' if f else '#865960')
-   line([iso(q+1,l+1),iso(t-1,l+1)],mix('#ffdeb2', '#946882',.6 if not f else .86))
-   if t-q>20:line([iso(q+7,l+6),iso(q+16,l+6)],mix('#6d505c','#d58467',.45))
+ def iso(u,v,h=0):return 260+u-v,96+round(.43*(u+v))-h
+ def top(u,v,w,d,h,col,edge=ink):
+  poly([iso(u,v,h),iso(u+w,v,h),iso(u+w,v+d,h),iso(u,v+d,h)],col,edge)
+ def solid(u,v,w,d,h,height,colors):
+  a,b,c=colors
+  for x,y,q,t,color in [(u,v+d,u+w,v+d,b),(u+w,v,u+w,v+d,c)]:
+   poly([iso(x,y,h),iso(q,t,h),iso(q,t,h+height),iso(x,y,h+height)],color)
+  top(u,v,w,d,h+height,a)
+ def shade(u,v,w,d):top(u,v,w,d,0,'#a5acb0',None)
+ def table(u,v,w,d):
+  shade(u+2,v+3,w,d)
+  for x in (u+3,u+w-6):
+   for y in (v+3,v+d-6):
+    solid(x,y,3,3,0,24,('#87899a','#64647a','#52556e'))
+  solid(u,v,w,d,22,5,('#eead6d','#b66b48','#895053'))
+  line([iso(u,v+d,26),iso(u+w,v+d,26)],'#ffda91')
+  for y in range(v+3,v+d,4):
+   x=r.randrange(u+1,u+w-12)
+   line([iso(x,y,27),iso(x+10,y,27)],r.choice(['#ffcd87','#dd955a']))
+ def book(u,v,h,col):
+  solid(u,v,12,16,h,2,(col,'#fff1d0','#d7c6b9'))
+  line([iso(u+2,v+1,h+2),iso(u+2,v+14,h+2)],'#72576b')
+ def mug(x,y):
+  oval(x-1,y-7,7,7,'#ffe4b4');box(x-6,y-7,9,9,'#fff4d9')
+  oval(x-6,y-9,9,5,'#8a4840');line([(x-4,y-4),(x-4,y-1)],'#edac80')
+ def chair(x,y,side,swivel=False):
+  # The chair remains in the room when its occupant stands up.
+  oval(x-16,y-4,33,9,'#9299a4',None)
+  if swivel:
+   line([(x,y-12),(x,y-3)],ink,4)
+   for dx,dy in [(-12,0),(12,0),(-5,3),(5,-4)]:
+    line([(x,y-4),(x+dx,y+dy)],'#41445e',2)
+    oval(x+dx-2,y+dy-1,4,4,'#464962')
+  else:
+   for dx,dy in [(-11,0),(0,4),(11,0)]:
+    line([(x+dx,y-12),(x+dx,y+dy)],ink,3)
+    line([(x+dx,y-12),(x+dx,y+dy-2)],'#8c98aa')
+  oval(x-14,y-18,29,12,'#444966')
+  oval(x-13,y-19,27,10,'#676e91')
+  a=x+side*14;b=y-33-(7 if swivel else 0)
+  line([(a,y-13),(a,b+7)],ink,3)
+  g.rounded_rectangle((a-4,b,a+4,y-17),3,'#434b64',ink)
+  line([(a+side,b+3),(a+side,y-20)],'#de7993' if swivel else '#9bb5ba',2)
+ metal=('#edf0dc','#9eb6be','#718599')
+ brown=('#ffcf85','#c7855b','#a26654')
+ solid(0,0,248,248,-9,9,('#eef0cf','#73728e','#555977'))
+ for u in range(0,248,31):
+  for v in range(0,248,31):
+   top(u,v,31,31,0,r.choice(['#d5dbcd','#dce1d5','#d3dcd5']),'#aebbbd')
+ for v in (23,56,89,122):
+  poly([iso(0,v),iso(0,v+28),iso(106,v+73),iso(106,v+45)],'#fff0c5',None)
+ for u in range(0,249,31):
+  line([iso(u,0),iso(u,248)],'#b2bcbc');line([iso(0,u),iso(248,u)],'#b2bcbc')
  for side in [-1,1]:
   def P(x,y):return (260+side*x,9+round(.43*x)+y)
   def rect(x,y,w,h,col,border=ink):
    poly([P(x,y),P(x+w,y),P(x+w,y+h),P(x,y+h)],col,border)
-  rect(0,0,244,88,'#ddb69e' if not f else '#8981ad')
-  rect(0,0,244,5,'#fed5ba' if not f else '#bbaad4')
-  rect(0,66,244,21,'#996461')
-  for x in range(3,244,8):line([P(x,67),P(x,86)],'#7b5360')
-  rect(0,63,244,5,'#ca906a');rect(0,84,244,5,'#67465a')
+  rect(0,0,248,88,'#c6dbce' if side<0 else '#f0e7ca')
+  rect(0,0,248,5,'#fff1ca');rect(0,82,248,6,'#728692')
+  rect(0,78,248,3,'#a0b5ae',None);rect(244,0,4,88,'#94a3a5')
   if side<0:
-   rect(6,7,211,54,'#553954')
-   stops=['#51559b','#d084be','#ffac8c','#ffe0a5'] if not f else ['#242250','#3c4b9b','#7769ba','#ec86b3']
-   for x in range(9,215):
+   rect(6,7,151,54,'#553954')
+   stops=['#6bbde3','#afdeec','#fff4c4','#ffe59b'] if not f else ['#242250','#3c4b9b','#dd79a7','#ffbb85']
+   for x in range(9,155):
     for y in range(10,59):
      k=(y-10)/17;h=int(k);col=mix(stops[h],stops[h+1],k-h)
-     if (x-139)**2+(y-32)**2<112:col='#fff1b2' if not f else '#cce8ff'
+     if (x-100)**2+(y-32)**2<86:col='#fffec4'
      g.point(P(x,y),col)
    for _ in range(47):
-    x=r.randint(11,203);y=r.randint(13,33)
-    line([P(x,y),P(x+r.randrange(9),y)],'#fdb5ad' if not f else '#a6a7fe')
+    x=r.randint(11,142);y=r.randint(13,33)
+    line([P(x,y),P(x+r.randrange(9),y)],'#fff9ea' if not f else '#a6a7fe')
    for layer in range(2):
     x=9
-    while x<215:
-     w=min(215-x,r.randint(5,14));h=r.randint(6,21)-layer*3
-     col=r.choice(['#8d678f','#996984'] if not layer else ['#534574','#604779','#443967'])
+    while x<155:
+     w=min(155-x,r.randint(5,14));h=r.randint(6,19)-layer*3
+     col=r.choice(['#8d678f','#604779'] if f else ['#80a8b5','#82bfb4','#569999'])
      rect(x,58-h,w,h,col,None)
      for u in range(x+1,x+w-1,3):
       for v in range(61-h,58,4):
        if r.random()<.55:line([P(u,v),P(u,v+1)],r.choice(['#ffd194','#ee95ac','#997db9']))
      x+=w
-   for x in [10,51,92,133,174,214]:
-    rect(x,7,4,54,'#754c61');line([P(x+1,9),P(x+1,59)],'#ffe5be')
-    line([P(x+6,22),P(x+16,15)],'#ffd4c3')
-   rect(6,59,213,4,'#ffc899')
-   for x in (8,197):
-    poly([P(x,5),P(x+23,5),P(x+14,42),P(x+19,61),P(x+3,61),P(x+5,41)],'#8d75ab')
-    line([P(x+4,9),P(x+9,37),P(x+10,59)],'#c299c7',2)
-    rect(x+4,39,12,4,'#ffca90')
-   oval(19,122,22,23,'#fff2ce');line([(30,126),(30,133),(35,135)],ink,2)
+   for x in [10,45,80,115,150]:
+    rect(x,7,4,54,'#6c8695');line([P(x+1,9),P(x+1,59)],'#ffe5be')
+   rect(6,59,153,4,'#ffc899');rect(6,18,151,3,'#fff0cb')
+   for x in (8,134):
+    poly([P(x,5),P(x+23,5),P(x+14,42),P(x+19,61),P(x+3,61),P(x+5,41)],'#f5c978')
+    for i in (4,10,16):line([P(x+i,9),P(x+7+i//4,39),P(x+i,59)],'#fff0a5' if i!=10 else '#c88a5a',2)
+    rect(x+4,39,12,4,'#6c9d96')
+   for x in (182,212):
+    rect(x,6,30,81,'#b18b70');rect(x+2,8,26,77,'#eed4a1')
+    for y,h in [(10,12),(26,36)]:
+     rect(x+4,y,22,h,'#88b4be');rect(x+6,y+2,18,h-5,'#bedcd8',None)
+    rect(x+4,65,22,16,'#c69a72','#8e6861')
+    rect(x+(24 if x==182 else 3),51,2,9,'#434056')
+   oval(80,91,22,22,'#496174');oval(82,93,18,18,'#fff5d8')
+   line([(91,95),(91,102),(96,105)],ink,2)
   else:
-   # chalkboard with hand-lettered club name
-   rect(12,11,137,48,'#9d6656');rect(15,13,131,43,'#25464d');rect(16,14,129,41,'#355960')
-   rect(11,57,140,4,'#f6bd84')
-   letters={'C':'111100100100111','O':'111101101101111','D':'110101101101110','E':'111100110100111','L':'100100100100111','U':'101101101101111','B':'110101110101110','A':'010101111101101','R':'110101110101101','T':'111010010010010'}
-   for i,ch in enumerate('CODE CLUB' if not f else 'ART CLUB'):
-    for n,value in enumerate(letters.get(ch,'')):
-     if value=='1':rect(32+i*10+(n%3)*2,23+2*(n//3),1,1,'#faecc8',None)
-   line([P(31,38),P(118,38)],'#f49f9b')
-   for x in [32,64,94]:
-    rect(x,44,4,4,None,'#ffeeb4');line([P(x+7,46),P(x+22,46)],'#c1edda')
-   for x,y in [(131,23),(124,35),(137,42),(21,18)]:
-    line([P(x-3,y),P(x+3,y)],'#fcd695');line([P(x,y-3),P(x,y+3)],'#fcd695')
-   rect(105,54,15,4,'#efbc7c')
-   rect(157,12,45,43,'#80565a');rect(159,14,41,39,'#c58964')
-   for x,y,col in [(162,18,'#ffcf8a'),(181,30,'#c2ecd2'),(165,35,'#e7dfec'),(184,16,'#e6a1b4')]:
-    rect(x,y,13,14,col,None);rect(x+5,y,2,2,'#b05064',None)
-    for k in [5,8,10]:line([P(x+2,y+k),P(x+9,y+k)],'#967a89')
-   rect(210,12,25,32,'#fff0cb');rect(212,15,21,16,'#c7899d')
-   poly([P(212,30),P(225,21),P(233,30)],'#695794')
-   for v in [35,39]:line([P(214,v),P(230,v)],'#926773')
- # bookcase
- for u in [-83,58]:
-  z=-103
-  def edge(t,j,h):x,y=iso(u+t,z+j);return x,y-h
-  poly([edge(0,0,33),edge(37,0,33),edge(37,15,33),edge(0,15,33)],'#dda474')
-  poly([edge(0,15,33),edge(37,15,33),edge(37,15,0),edge(0,15,0)],'#53394e')
-  poly([edge(37,0,33),edge(37,15,33),edge(37,15,0),edge(37,0,0)],'#865764')
-  for t in [0,16]:
-   for i in range(10):
-    x,y=edge(2+i*3.4,15,t+2);box(x,y-11,3,11,r.choice(['#edb27d','#b58093','#72afa2','#c2bbe0']),None)
-    box(x,y-9,2,1,'#ffe0ba',None)
-   line([edge(0,15,t+1),edge(37,15,t+1)],'#c58266',2)
- plant(43,200);plant(472,195)
- # table with wood edge and inset joints
- def T(a,b,h=0):return round(260+a-b),round(203+(a+b)*.43)-h
- for u in [-122,122]:
-  for v in [-45,45]:
-   x,y=T(u,v);box(x-4,y-25,9,27,'#664354');box(x-3,y-26,3,25,'#ba7760',None)
- for h,col in [(22,'#794853'),(25,'#a96250'),(29,'#db9064'),(31,'#ecaf77')]:
-  poly([T(-133,-52,h),T(133,-52,h),T(133,52,h),T(-133,52,h)],col)
- for v in range(-50,51,10):
-  line([T(-132,v,31),T(132,v,31)],'#ce815f')
-  line([T(-132,v+1,31),T(132,v+1,31)],'#ffcb88')
-  for j in range(5):
-   u=r.randint(-129,100);line([T(u,v+5,31),T(u+18,v+5,31)],'#e49b69')
- for u in [-44,44]:
-  line([T(u,52,31),T(u,-52,31)],'#986050')
-  x,y=T(u,0,31)
-  for i in range(3):
-   poly([(x-12,y-i*3),(x,y-6-i*3),(x+11,y-i*3),(x,y+6-i*3)],['#6f8bcc','#cf625d','#ffebbe'][i])
- for u in [-118,-12,115]:
-  x,y=T(u,1,31);oval(x-3,y-7,9,7,'#c27b65');box(x-7,y-9,9,11,'#fff2cc')
-  oval(x-7,y-11,9,5,'#783e3a')
- oval(218,276,33,9,'#644758',None);oval(222,268,26,14,'#f2a577')
- poly([(218,277),(218,265),(224,269),(231,265),(232,277),(227,280),(221,280)],'#ffc994')
- line([(220,274),(223,274)],ink);line([(227,274),(229,274)],ink)
- line([(246,274),(242,280),(232,280)],'#ffe1b8',2)
+   rect(9,9,77,42,'#bb7552');rect(12,11,71,37,'#28565d')
+   rect(8,50,80,3,'#ffce8a')
+   for x in range(18,79,12):line([P(x,26),P(x,43)],'#648e88')
+   for y in (26,34,43):line([P(18,y),P(78,y)],'#648e88')
+   for x,y in [(20,29),(32,37),(56,29),(68,37)]:rect(x,y,7,2,'#ffcf8c',None)
+   for i,ch in enumerate(['111100100100111','010101101101010','101101101101111','101111111111101','111100100100111','111010010010111','100100100100111']):
+    for j,b in enumerate(ch):
+     if b=='1':rect(20+i*8+2*(j%3),14+2*(j//3),1,1,'#fff6d4',None)
+   for x,col in [(94,'#7195ca'),(116,'#e47e8c')]:
+    rect(x,12,20,29,'#fff6db');rect(x+2,14,16,20,col,None)
+    rect(x+5,18,8,6,'#ffdb81',None)
+    poly([P(x+2,34),P(x+12,21),P(x+18,34)],'#754974',None)
+    rect(x+5,37,10,1,'#967080',None)
+   rect(142,8,40,36,'#99614a');rect(144,10,36,32,'#d99967',None)
+   for x,y,col in [(146,13,'#ffffdf'),(163,15,'#ffa6a3'),(150,26,'#8bdfca'),(165,28,'#fffccc')]:
+    rect(x,y,12,11,col,None);rect(x+5,y,2,2,'#b84451',None)
+    for dy in (5,8):line([P(x+2,y+dy),P(x+9,y+dy)],'#936678')
+ # Tea counter with a printer and kettle.
+ table(5,5,75,24)
+ solid(42,6,32,20,0,21,metal)
+ solid(49,8,24,16,27,12,metal);solid(50,9,20,12,39,3,('#fff9ec','#a6b0be','#657187'))
+ line([iso(53,24,35),iso(68,24,35)],ink,3);top(54,21,12,9,34,'#fff8dd')
+ x,y=iso(19,15,28);oval(x-10,y-14,21,12,'#89a2ad');oval(x-8,y-16,14,17,'#fff3cf')
+ box(x-6,y-17,10,3,'#627891');line([(x-7,y-8),(x-12,y-12),(x-7,y-12)],ink)
+ mug(*iso(36,16,28))
+ shade(175,6,69,28);solid(177,4,42,22,0,58,metal)
+ for level in (3,21,39):
+  poly([iso(179,26,level),iso(217,26,level),iso(217,26,level+16),iso(179,26,level+16)],'#4f5267')
+  for u in range(180,216,4):
+   x,y=iso(u,26,level);h=r.randint(10,15)
+   box(x,y-h,3,h,r.choice(['#df8f7b','#dbbd73','#6cabac','#aca2c7']),None);box(x,y-h+3,3,1,'#fff2cc',None)
+ solid(221,3,22,24,0,61,metal)
+ for h in (52,55,58):line([iso(225,27,h),iso(239,27,h)],'#516379')
+ box(*iso(225,27,35),3,9,'#41485a')
+ for u,v,h in [(184,6,58),(218,33,0),(218,33,13)]:
+  solid(u,v,20,16,h,13,brown);top(u+8,v,4,16,h+13,'#ffe5ae',None)
+ # Sofa, penguin plush and rose pillow.
+ shade(84,6,88,36)
+ cream=('#fff2be','#f4ce9b','#cb937e')
+ solid(85,6,84,33,1,12,cream)
+ for u in (89,126):
+  solid(u,6,37,8,12,22,cream);solid(u,14,37,23,13,4,cream)
+ for u in (84,163):solid(u,9,7,31,5,18,cream)
+ x,y=iso(102,22,18)
+ oval(x-8,y-16,16,18,'#30334e');oval(x-6,y-12,12,13,'#fffae5')
+ for dx in (-4,2):
+  box(x+dx,y-10,2,2,ink,None);box(x+dx,y,4,2,'#f3a656',None)
+ box(x-2,y-7,4,2,'#ffb35a',None)
+ x,y=iso(153,22,17);poly([(x-9,y-14),(x+1,y-12),(x+9,y-16),(x+8,y-1),(x-7,y+1)],'#f0869a')
+ line([(x-7,y-12),(x+1,y-10),(x+7,y-14)],'#ffb4ae')
+ plant(473,209)
+ # President's desk and two adjoining meeting tables.
+ chair(174,152,-1,True)
+ table(40,81,36,83);solid(70,87,3,72,4,18,metal)
+ for i in range(3):book(48,141,27+i*2,['#759cbd','#ea7376','#ffe5b1'][i])
+ mug(*iso(60,93,28))
+ chair(278,168,1);chair(336,189,1)
+ for v in (98,136):table(83,v,108,38)
+ for i in range(2):book(128,129,27+i*2,['#536d9a','#f9e9bf'][i])
+ mug(*iso(181,133,28));mug(*iso(93,136,28))
+ chair(173,224,-1);chair(242,253,-1)
+ # Tan's dual displays at the open end of the room.
+ table(207,102,35,73)
+ for v in (107,138):
+  solid(209,v+10,10,11,27,2,metal);solid(213,v+14,3,3,29,9,metal)
+  solid(210,v,3,30,34,21,('#757c96','#42455e','#22283e'))
+  def display(dx,h):return iso(213,v+dx,h)
+  poly([display(2,36),display(28,36),display(28,53),display(2,53)],'#203757')
+  for j in range(4):
+   line([display(25,50-j*3),display(8+j*3,50-j*3)],['#66e4ca','#b0a4ff','#fa9f95','#88c7fd'][j])
+ top(222,126,8,25,28,'#39435d');top(223,113,6,6,28,'#ee6d79')
+ for v in range(128,150,3):line([iso(224,v,28),iso(228,v,28)],'#8d88ba')
+ chair(382,249,1,True)
+ oval(99,214,34,9,'#928c90',None);oval(104,207,26,14,'#f2a577')
+ poly([(100,216),(100,204),(106,208),(113,204),(114,216),(109,219),(103,219)],'#ffc994')
+ line([(102,213),(105,213)],ink);line([(109,213),(111,213)],ink)
+ line([(128,213),(124,219),(114,219)],'#ffe1b8',2)
+ if f:
+  for y in range(326):
+   for x in range(520):
+    rr,gg,bb,alpha=im.getpixel((x,y))
+    if not alpha:continue
+    warm=max(0,1-math.hypot(x-210,y-173)/150,1-math.hypot(x-350,y-210)/72)
+    im.putpixel((x,y),(int(rr*(.69+.28*warm)+12),int(gg*(.62+.23*warm)+6),int(bb*.86+29),alpha))
  im.save(out/f'room{f}.png')
 def sprite(i,frame):
  canvas(48,56)
@@ -188,8 +257,6 @@ def sprite(i,frame):
    line([(x-2,y),(x+3,y)],ink,2);box(x,y+1,2,2,'white',None)
    if i==0:
     box(x-2,y-1,6,3,skin,None);box(x-2,y+2,6,1,ink,None)
-   if i==2 and x==31:
-    box(x-2,y-1,7,7,skin,None);line([(x+2,y+1),(x-1,y+3),(x+2,y+4)],ink)
    if i==5:box(x-2,y-1,6,2,skin,None)
   line([(x-2,y+7),(x,y+7)],'#fa9b8f')
  line([(27,27+bob),(29,27+bob)],'#a3555e')
@@ -236,6 +303,7 @@ def laptop(i,frame):
    if j==3 and frame%2==0:box(x+n+1,y+round(n*.43),1,2,'white',None)
  return im.copy()
 for i in range(2):scene(i)
+if '--rooms-only' in sys.argv:sys.exit()
 frames=[]
 for f in range(8):
  sheet=Image.new('RGBA',(288,112))
@@ -300,6 +368,8 @@ def walk(i,f):
    poly([(26,29),(34,31),(43,28),(43,40),(34,42),(26,40)],'#984b51')
    line([(27,30),(34,32),(42,29)],'#fff6cc',2);line([(34,32),(34,41)],'#4b324e')
   elif i==2:
+   # Wink only for the selfie, on the side the phone doesn't cover.
+   box(21,21,6,6,skin,None);line([(22,22),(25,24),(22,25)],ink)
    box(35,16,12,18,'#61657e');box(37,18,8,12,'#8fe9df')
    line([(48,17),(53,13)],'#ffdf69',2);line([(49,21),(54,22)],'#ffeb99')
   elif i==3:
