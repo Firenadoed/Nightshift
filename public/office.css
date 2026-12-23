@@ -17,12 +17,11 @@ svg{display:block}
 #obj-floor .obj-tag{left:85%}
 #obj-board{left:52%;top:10%;width:15%;height:15%}
 #obj-club{left:77%;top:25%;width:8%;height:12%}
-#obj-mode{left:15%;top:27%;width:5.2%;height:8.5%}
 #obj-recess{left:18%;top:61%;width:8%;height:8.5%}
 .obj-tag{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) scale(.96);opacity:0;pointer-events:none;background:#161525f2;color:#f7f6fc;border:1px solid #6e6594;border-radius:8px;padding:5px 10px;box-shadow:0 6px 18px #07061499;white-space:nowrap;font-size:clamp(10px,1.45cqw,13px);font-weight:600;gap:6px;z-index:8;transition:opacity .15s,transform .15s}
 .hotspot:hover .obj-tag,.hotspot:focus-visible .obj-tag,#world.show-hints .obj-tag{opacity:1;transform:translate(-50%,-50%) scale(1)}
-#obj-mode .obj-tag,#obj-recess .obj-tag,#obj-club .obj-tag{top:auto;bottom:106%;transform:translateX(-50%) scale(.96)}
-#obj-mode:hover .obj-tag,#obj-recess:hover .obj-tag,#obj-club:hover .obj-tag,#world.show-hints #obj-mode .obj-tag,#world.show-hints #obj-recess .obj-tag,#world.show-hints #obj-club .obj-tag{transform:translateX(-50%) scale(1)}
+#obj-recess .obj-tag,#obj-club .obj-tag{top:auto;bottom:106%;transform:translateX(-50%) scale(.96)}
+#obj-recess:hover .obj-tag,#obj-club:hover .obj-tag,#world.show-hints #obj-recess .obj-tag,#world.show-hints #obj-club .obj-tag{transform:translateX(-50%) scale(1)}
 
 /* Minimal floating corner HUD */
 .hud{position:fixed;bottom:14px;z-index:10;gap:8px;background:#161624dd;backdrop-filter:blur(8px);border:1px solid var(--line);border-radius:11px;padding:5px 11px;box-shadow:0 8px 24px #06061270}

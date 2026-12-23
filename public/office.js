@@ -34,7 +34,8 @@ const demo=defaultRoster.map((d,i)=>{
   const status=['working','working','working','blocked','idle','working'][i%6]
   return {status,events:[status==='blocked'?'Waiting for review before continuing.':status==='idle'?'Paused after the last check.':tasks[i],...examples].map((text,j)=>({status:j?'working':status,text,time:Date.now()-1000*(12+i*7+93*j)}))}
 })
-let sample=localStorage.nightshiftMode==='demo',data={},online=false,chosen=0,scale=1,x=0,y=0,drag,defaultClubMd=''
+const sample=false
+let data={},online=false,chosen=0,scale=1,x=0,y=0,drag,defaultClubMd=''
 const seatNodes=[]
 // Seat centers and walking origins in the 520×326 council room.
 // Keep desk IDs stable when moving the cast between pieces of furniture.
@@ -202,7 +203,6 @@ function draw(){
   $('cf-0').textContent=`Floor 1 · ${floorTitle(0,mode)}`
   $('cf-1').textContent=`Floor 2 · ${floorTitle(1,mode)}`
   $('floor-tag').textContent=`Floor ${f+1}/2 · ${floorLabel} (click to switch)`
-  $('mode-tag').textContent=sample?'Demo mode (click for Live)':'Live mode (click for Demo)'
   $('recess-tag').textContent=breaks?'Recess on (click to pause)':'Recess off (click to resume)'
   $('world').style.backgroundImage=`url(room${f}.png)`
   // Seats are built once and updated in place so CSS animations don't reset.
@@ -440,7 +440,6 @@ $('cm-coding').onclick=()=>switchClubMode('coding')
 $('obj-floor').onclick=()=>choose((chosen+6)%12)
 $('obj-window').onclick=$('obj-floor').onclick
 $('obj-connect').onclick=()=>$('settings').showModal()
-$('obj-mode').onclick=()=>{sample=!sample;localStorage.nightshiftMode=sample?'demo':'live';draw()}
 $('obj-club').onclick=async()=>{
   $('club-status').textContent='Loading…'
   clubMode='visual';clubFloor=floor()

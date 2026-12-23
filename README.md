@@ -32,7 +32,6 @@ Everything in Nightshift is built right into the clubroom — click objects in t
 | **Blackboard** (back wall) | Opens the **Club Message Board** — see project threads and what every member has done |
 | **Bulletin Board** (right wall) | Opens the **Club Roster** — rename desks and assign jobs visually |
 | **Sliding doors or window** (left wall) | Switch between **Floor 1** (daylight) and **Floor 2** (evening) — 12 desks total |
-| **Wall clock** (beside the doors) | Switches between **Live** mode and **Demo** mode (sample activity to try it out) |
 | **Sleeping cat** (left aisle) | Turns **Recess** on or off (idle characters wander and chat) |
 | **Any Character** | Opens their details, current job, bio, and recent activity |
 | **Bottom-left Bar** | Open **Connections**, switch **Research / Coding** mode, or jump straight to the **Board** |
