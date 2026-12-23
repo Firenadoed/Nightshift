@@ -178,6 +178,7 @@ struct AppState {
     roster: Vec<DeskSpec>,
     office: Map<String, Value>,
     board: Vec<BoardPost>,
+    board_rev: u64,
     threads: Vec<String>,
     active_thread: String,
     next_post_id: u64,
@@ -209,6 +210,7 @@ impl AppState {
             roster,
             office,
             board,
+            board_rev: 0,
             threads,
             active_thread,
             next_post_id,
@@ -309,16 +311,23 @@ impl AppState {
             body: clean_body,
         };
         self.next_post_id += 1;
+        self.board_rev += 1;
         self.board.insert(0, post.clone());
         self.board.truncate(400);
         append_progress_md(&post);
         post
     }
 
-    fn maybe_log_milestone(&mut self, id: &str, status: &str, text: &str, thread: Option<&str>) {
+    fn maybe_log_milestone(
+        &mut self,
+        id: &str,
+        status: &str,
+        text: &str,
+        thread: Option<&str>,
+    ) -> Option<(BoardPost, String)> {
         let t = text.trim();
         if t.is_empty() {
-            return;
+            return None;
         }
         let noisy = matches!(
             t,
@@ -341,16 +350,18 @@ impl AppState {
                 | "Reporting back to lead"
         ) || t.starts_with("Command exited with code ");
         if noisy {
-            return;
+            return None;
         }
-        if self
-            .board
-            .first()
-            .is_some_and(|p| p.agent == id && p.body == t && now().saturating_sub(p.time) < 15_000)
-        {
-            return;
+        let initial = voice::fallback_board_note(t, status);
+        if self.board.first().is_some_and(|p| {
+            p.agent == id
+                && (p.body == initial || p.body == t)
+                && now().saturating_sub(p.time) < 15_000
+        }) {
+            return None;
         }
-        self.add_board_post(id, None, status, thread, t);
+        let post = self.add_board_post(id, None, status, thread, &initial);
+        Some((post, t.to_string()))
     }
 
     fn lead_id(&self) -> String {
@@ -373,13 +384,19 @@ impl AppState {
         self.office = next_office;
     }
 
-    fn update(&mut self, id: &str, status: &str, text: &str) {
-        self.update_in_thread(id, status, text, None);
+    fn update(&mut self, id: &str, status: &str, text: &str) -> Option<(BoardPost, String)> {
+        self.update_in_thread(id, status, text, None)
     }
 
-    fn update_in_thread(&mut self, id: &str, status: &str, text: &str, thread: Option<&str>) {
+    fn update_in_thread(
+        &mut self,
+        id: &str,
+        status: &str,
+        text: &str,
+        thread: Option<&str>,
+    ) -> Option<(BoardPost, String)> {
         let Some(agent) = self.office.get_mut(id) else {
-            return;
+            return None;
         };
         agent["status"] = json!(status);
         if let Some(history) = agent["events"].as_array_mut() {
@@ -393,7 +410,7 @@ impl AppState {
             );
             history.truncate(40);
         }
-        self.maybe_log_milestone(id, status, text, thread);
+        self.maybe_log_milestone(id, status, text, thread)
     }
 
     fn set_label(&mut self, id: &str, label: Option<&str>) {
@@ -420,6 +437,7 @@ impl AppState {
             "office": self.office,
             "roster": self.roster.iter().map(DeskSpec::to_json).collect::<Vec<_>>(),
             "board_count": self.board.len(),
+            "board_rev": self.board_rev,
             "connections": {
                 "local_voice": voice::installed(),
                 "folders": self.folders,
@@ -436,6 +454,32 @@ impl AppState {
 }
 
 type State = Arc<Mutex<AppState>>;
+
+fn spawn_board_phrasing(state: &State, item: Option<(BoardPost, String)>) {
+    let Some((post, raw)) = item else {
+        return;
+    };
+    if !voice::installed() {
+        return;
+    }
+    let st = state.clone();
+    thread::spawn(move || {
+        // Yield briefly so live speech bubbles get first access to the CPU worker.
+        thread::sleep(Duration::from_millis(1200));
+        if let Some(phrased) =
+            voice::phrase_board_post(post.desk_index, &post.role, &raw, &post.status)
+        {
+            let mut s = st.lock().unwrap();
+            if let Some(p) = s.board.iter_mut().find(|p| p.id == post.id)
+                && p.body != phrased
+            {
+                p.body = phrased;
+                s.board_rev += 1;
+                rewrite_progress_md(&s.board);
+            }
+        }
+    });
+}
 
 fn home_dir() -> PathBuf {
     PathBuf::from(
@@ -992,7 +1036,10 @@ fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value)
                 .insert(session.to_string(), thread.clone());
             let lead = s.lead_id();
             s.opted_in = tracker.opted_in.len();
-            s.update_in_thread(&lead, "working", "Connected via /nightshift", Some(&thread));
+            let logged =
+                s.update_in_thread(&lead, "working", "Connected via /nightshift", Some(&thread));
+            drop(s);
+            spawn_board_phrasing(state, logged);
         }
         return;
     }
@@ -1012,16 +1059,20 @@ fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value)
         goal.clear();
     }
     let report = |status: &str, text: &str, title: &str| {
-        let mut s = state.lock().unwrap();
-        if let Some(ref l) = label {
-            s.set_label(&desk, Some(l));
-        }
-        s.update_in_thread(&desk, status, text, pinned_thread.as_deref());
-        if !title.is_empty()
-            && let Some(event) = s.office.get_mut(&desk).and_then(|a| a["events"].get_mut(0))
-        {
-            event["goal"] = json!(title);
-        }
+        let logged = {
+            let mut s = state.lock().unwrap();
+            if let Some(ref l) = label {
+                s.set_label(&desk, Some(l));
+            }
+            let logged = s.update_in_thread(&desk, status, text, pinned_thread.as_deref());
+            if !title.is_empty()
+                && let Some(event) = s.office.get_mut(&desk).and_then(|a| a["events"].get_mut(0))
+            {
+                event["goal"] = json!(title);
+            }
+            logged
+        };
+        spawn_board_phrasing(state, logged);
     };
     let emit = |status: &str, text: &str| report(status, text, "");
 
@@ -1132,14 +1183,17 @@ fn activity(state: &State, tracker: &mut Tracker, session: &str, record: &Value)
                 tracker
                     .desks
                     .insert(child_id, (child_desk.clone(), Some(role.clone())));
-                let mut s = state.lock().unwrap();
-                s.set_label(&child_desk, Some(&role));
-                s.update_in_thread(
-                    &child_desk,
-                    "working",
-                    &format!("Assigned: {role}"),
-                    pinned_thread.as_deref(),
-                );
+                let logged = {
+                    let mut s = state.lock().unwrap();
+                    s.set_label(&child_desk, Some(&role));
+                    s.update_in_thread(
+                        &child_desk,
+                        "working",
+                        &format!("Assigned: {role}"),
+                        pinned_thread.as_deref(),
+                    )
+                };
+                spawn_board_phrasing(state, logged);
             }
             if let Some(code) = record["exit_code"].as_i64() {
                 emit("working", &format!("Command exited with code {code}"));
@@ -1381,7 +1435,9 @@ fn respond(mut r: Request, state: &State, port: u16) {
             s.opencode_active = true;
         }
         let lead = s.lead_id();
-        s.update(&lead, "working", &format!("Connected ({harness}) via /nightshift"));
+        let logged = s.update(&lead, "working", &format!("Connected ({harness}) via /nightshift"));
+        drop(s);
+        spawn_board_phrasing(state, logged);
         respond_json(r, 200, json!({"ok": true, "desk": lead}));
         return;
     }
@@ -1489,7 +1545,13 @@ fn respond(mut r: Request, state: &State, port: u16) {
             .unwrap_or("note");
         let role = data["role"].as_str();
         let thread = data["thread"].as_str();
-        let post = s.add_board_post(&agent, role, status, thread, body);
+        let from_user = data["source"].as_str() == Some("user");
+        let initial_body = if from_user {
+            body.to_string()
+        } else {
+            voice::fallback_board_note(body, status)
+        };
+        let post = s.add_board_post(&agent, role, status, thread, &initial_body);
         if matches!(status, "working" | "idle" | "blocked" | "done") && s.office.contains_key(&agent) {
             let summary = body.lines().next().unwrap_or(body);
             if let Some(a) = s.office.get_mut(&agent) {
@@ -1503,7 +1565,12 @@ fn respond(mut r: Request, state: &State, port: u16) {
                 }
             }
         }
-        respond_json(r, 200, json!({"ok": true, "post": post.to_json()}));
+        let post_json = post.to_json();
+        drop(s);
+        if !from_user {
+            spawn_board_phrasing(state, Some((post, body.to_string())));
+        }
+        respond_json(r, 200, json!({"ok": true, "post": post_json}));
         return;
     }
 
@@ -1678,10 +1745,12 @@ fn respond(mut r: Request, state: &State, port: u16) {
             .as_str()
             .or_else(|| data["workflow"].as_str())
             .unwrap_or(status);
-        s.update(&id, status, msg);
+        let logged = s.update(&id, status, msg);
         if let Some(goal) = data.get("goal").and_then(clean_arg) {
             s.office.get_mut(&id).unwrap()["events"][0]["goal"] = json!(goal);
         }
+        drop(s);
+        spawn_board_phrasing(state, logged);
         let _ = r.respond(Response::empty(204));
         return;
     } else if r.method() != &Method::Get {

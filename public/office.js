@@ -523,7 +523,7 @@ $('board-form').onsubmit=async e=>{
   input.disabled=true
   try{
     const thread=selectedThread==='__all__'?activeThread:selectedThread
-    const r=await fetch('/api/board',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent:$('post-agent').value,status:$('post-status').value,thread,body})})
+    const r=await fetch('/api/board',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent:$('post-agent').value,status:$('post-status').value,thread,source:'user',body})})
     if(r.ok){input.value='';await loadBoard(true)}
   }finally{input.disabled=false;input.focus()}
 }
@@ -713,7 +713,8 @@ async function sync(){
     if(text!==previous||!online){
       const old=data
       data=JSON.parse(text);previous=text;online=true;draw()
-      if($('board-dialog').open&&(data.board_count||0)!==lastBoardCount){lastBoardCount=data.board_count||0;loadBoard(true)}
+      const rev=`${data.board_count||0}:${data.board_rev||0}`
+      if($('board-dialog').open&&rev!==lastBoardCount){lastBoardCount=rev;loadBoard(true)}
       if(typeof announce==='function')announce(old)
     }
   }catch{if(online){online=false;draw()}}
