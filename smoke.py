@@ -65,6 +65,13 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         assert 'Found 5 key RRL papers' in t.locator('#board-feed .post').first.inner_text()
         assert 'Found 5 key RRL papers' in prog.read_text(encoding='utf-8')
         t.locator('#board-close').click()
+        # Switch to Coding mode and back to Research mode
+        t.locator('#mode-coding').click()
+        t.wait_for_function("document.getElementById('count').innerText.includes('Code club')")
+        assert t.evaluate("data.roster[1].name")=='Developer'
+        t.locator('#mode-research').click()
+        t.wait_for_function("document.getElementById('count').innerText.includes('Research club')")
+        assert t.evaluate("data.roster[1].name")=='RRL Searcher'
         # Window switches Floor 1 -> Floor 2; zoom works
         t.locator('#obj-floor').click()
         assert 'Lab annex' in t.locator('#count').inner_text()

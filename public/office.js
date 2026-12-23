@@ -137,11 +137,20 @@ function choose(i,openDetails=false){
   if(openDetails&&!$('agent-dialog').open)$('agent-dialog').showModal()
 }
 
+const activeMode=()=>data.club_mode==='coding'?'coding':'research'
+const floorTitle=(f,mode=activeMode())=>mode==='coding'?(f?'Engineering annex':'Code club'):(f?'Lab annex':'Research club')
+
 function draw(){
-  const f=floor()
+  const f=floor(),mode=activeMode()
   if(speech.isConnected&&(sample||!seatNodes.some(({node},j)=>
     node===speech.parentNode&&desk(f*6+j).id===speech.dataset.desk&&agent(f*6+j).status==='working')))speech.remove()
-  const floorLabel=f?'Lab annex':'Research club'
+  const floorLabel=floorTitle(f,mode)
+  $('mode-research').classList.toggle('on',mode==='research')
+  $('mode-coding').classList.toggle('on',mode==='coding')
+  $('cm-research').classList.toggle('on',mode==='research')
+  $('cm-coding').classList.toggle('on',mode==='coding')
+  $('cf-0').textContent=`Floor 1 · ${floorTitle(0,mode)}`
+  $('cf-1').textContent=`Floor 2 · ${floorTitle(1,mode)}`
   $('floor-tag').textContent=`Floor ${f+1}/2 · ${floorLabel} (click to switch)`
   $('mode-tag').textContent=sample?'Demo mode (click for Live)':'Live mode (click for Demo)'
   $('recess-tag').textContent=breaks?'Recess on (click to pause)':'Recess off (click to resume)'
@@ -315,6 +324,40 @@ $('tab-raw').onclick=()=>setClubTab('raw')
 $('cf-0').onclick=()=>{clubFloor=0;renderClubCards()}
 $('cf-1').onclick=()=>{clubFloor=1;renderClubCards()}
 
+async function loadClubDialog(){
+  const r=await fetch('/api/club')
+  const j=await r.json()
+  $('club-path').textContent=j.path||''
+  $('club-md').value=j.markdown||''
+  defaultClubMd=j.default_markdown||''
+  clubDraft=(j.roster||[]).map(d=>({id:d.id,name:d.name,keywords:[...(d.keywords||[])],job:d.job||''}))
+  if(!clubDraft.length)clubDraft=parseClubTable($('club-md').value)
+  renderClubCards()
+}
+async function switchClubMode(mode){
+  if(mode===activeMode())return
+  for(const id of ['mode-research','mode-coding','cm-research','cm-coding'])$(id).disabled=true
+  try{
+    const r=await fetch('/api/mode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode,sync:true})})
+    const j=await r.json().catch(()=>({}))
+    if(r.ok&&j.ok){
+      data.club_mode=j.mode
+      if(Array.isArray(j.roster))data.roster=j.roster
+      draw()
+      if($('club-dialog').open){
+        await loadClubDialog()
+        $('club-status').textContent=`Switched to ${j.mode==='coding'?'Coding':'Research'} mode and synced /nightshift.`
+      }
+    }
+  }finally{
+    for(const id of ['mode-research','mode-coding','cm-research','cm-coding'])$(id).disabled=false
+  }
+}
+$('mode-research').onclick=()=>switchClubMode('research')
+$('mode-coding').onclick=()=>switchClubMode('coding')
+$('cm-research').onclick=()=>switchClubMode('research')
+$('cm-coding').onclick=()=>switchClubMode('coding')
+
 // Room object actions
 $('obj-floor').onclick=()=>choose((chosen+6)%12)
 $('obj-connect').onclick=()=>$('settings').showModal()
@@ -326,14 +369,7 @@ $('obj-club').onclick=async()=>{
   $('club-visual').hidden=false;$('club-raw').hidden=true
   $('club-dialog').showModal()
   try{
-    const r=await fetch('/api/club')
-    const j=await r.json()
-    $('club-path').textContent=j.path||''
-    $('club-md').value=j.markdown||''
-    defaultClubMd=j.default_markdown||''
-    clubDraft=(j.roster||[]).map(d=>({id:d.id,name:d.name,keywords:[...(d.keywords||[])],job:d.job||''}))
-    if(!clubDraft.length)clubDraft=parseClubTable($('club-md').value)
-    renderClubCards()
+    await loadClubDialog()
     $('club-status').textContent=''
   }catch(e){$('club-status').textContent=`Failed to load: ${e.message}`}
 }

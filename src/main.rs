@@ -17,14 +17,14 @@ include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
 const CONNECTOR: &str = include_str!("../connector/index.ts");
 
-const DEFAULT_CLUB_MD: &str = r#"---
+const DEFAULT_RESEARCH_MD: &str = r#"---
 name: nightshift
 description: Connect this session to the Nightshift Research Club and delegate tasks across the club roster.
 ---
 
 # Nightshift Research Club
 
-You are connected to **Nightshift** (`http://127.0.0.1:5174`).
+You are connected to **Nightshift** (`http://127.0.0.1:5174`) in **Research Mode**.
 As the **Club Lead** (`lead`), break complex research tasks into focused jobs and delegate them to the matching club members below.
 
 ## Club Roster
@@ -54,6 +54,60 @@ As the **Club Lead** (`lead`), break complex research tasks into focused jobs an
    `{"agent":"<id>","status":"done|working|blocked|note","body":"<what you did and found>"}`
 6. **Other harnesses:** Report desk updates via `POST http://127.0.0.1:5174/api/status` with JSON `{"agent":"<id>","status":"working|idle|blocked|done","message":"<short task>"}` when a member starts (`working`), gets stuck (`blocked`), or finishes (`done`).
 "#;
+
+const DEFAULT_CODING_MD: &str = r#"---
+name: nightshift
+description: Connect this session to the Nightshift Coding Club and delegate software engineering tasks across the club roster.
+---
+
+# Nightshift Coding Club
+
+You are connected to **Nightshift** (`http://127.0.0.1:5174`) in **Coding Mode**.
+As the **Tech Lead** (`lead`), break multi-step engineering tasks into focused jobs and delegate them to the matching club members below.
+
+## Club Roster
+
+| Desk | ID | Name | Keywords | Job |
+| :--- | :--- | :--- | :--- | :--- |
+| 01 | `lead` | Tech Lead | lead, coord, orchestr, manager | Breaks down features, delegates tasks, and integrates changes cleanly |
+| 02 | `dev` | Developer | dev, code, impl, feature, refactor, backend, frontend, build | Implements features, fixes bugs, and writes clean maintainable code |
+| 03 | `qa` | QA Tester | qa, test, verif, debug, bug, repro, e2e, unit | Writes and runs tests, verifies edge cases, and catches regressions |
+| 04 | `res` | Codebase Scout | scout, research, explore, search, docs, api, browser | Explores the codebase, reads docs, and compares libraries or patterns |
+| 05 | `design` | UI Designer | design, ui, ux, css, layout, style, visual, anim | Designs interfaces, styling, layouts, accessibility, and polish |
+| 06 | `review` | Code Reviewer | review, critic, gate, lint, audit, quality | Reviews diffs for correctness, clarity, security, and maintainability |
+| 07 | `arch` | Architect | arch, system, schema, database, data, plan, design | Plans system architecture, data models, and API boundaries |
+| 08 | `ops` | DevOps | ops, deploy, ci, cd, docker, infra, build, release | Manages builds, CI/CD pipelines, packaging, and deployment |
+| 09 | `sec` | Security | sec, security, auth, vuln, perm, token, secret | Audits authentication, permissions, input validation, and secrets |
+| 10 | `perf` | Perf Engineer | perf, optimiz, speed, cache, profil, bench, memory | Profiles bottlenecks, optimizes queries, bundle size, and latency |
+| 11 | `docs` | Docs Writer | doc, readme, guide, comment, changelog, spec | Writes clear READMEs, API docs, and usage guides |
+| 12 | `pm` | Release Manager | pm, release, scope, milestone, issue, triage | Tracks scope, release checklists, and user-facing deliverables |
+
+## How to Work as the Club
+
+1. **Delegate when a task spans multiple specialties.** For quick single-file fixes, handle it directly as Tech Lead.
+2. **Use the exact member Name or ID as the subagent `Role`** (e.g. `Developer`, `QA Tester`, `Codebase Scout`, `Code Reviewer`). Nightshift matches subagents to their desks automatically.
+3. **In Antigravity:** Invoking `/nightshift` connects this session automatically; spawned subagents appear at their desks with no extra API calls needed.
+4. **In OpenCode:** First opt this session in by posting `{"harness":"opencode"}` to `POST http://127.0.0.1:5174/api/session/connect`, then post member updates to `POST http://127.0.0.1:5174/api/status`.
+5. **Post progress comments to the Club Message Board (`progress.md`):** Whenever a member finishes a job, finds a bug, or completes a milestone, post a concise summary to `POST http://127.0.0.1:5174/api/board` with JSON:
+   `{"agent":"<id>","status":"done|working|blocked|note","body":"<what you changed or verified>"}`
+6. **Other harnesses:** Report desk updates via `POST http://127.0.0.1:5174/api/status` with JSON `{"agent":"<id>","status":"working|idle|blocked|done","message":"<short task>"}` when a member starts (`working`), gets stuck (`blocked`), or finishes (`done`).
+"#;
+
+fn default_md_for(mode: &str) -> &'static str {
+    if mode == "coding" {
+        DEFAULT_CODING_MD
+    } else {
+        DEFAULT_RESEARCH_MD
+    }
+}
+
+fn normalize_mode(raw: &str) -> &'static str {
+    if raw.trim().eq_ignore_ascii_case("coding") {
+        "coding"
+    } else {
+        "research"
+    }
+}
 
 #[derive(Clone)]
 struct DeskSpec {
@@ -100,6 +154,7 @@ impl BoardPost {
 }
 
 struct AppState {
+    club_mode: String,
     roster: Vec<DeskSpec>,
     office: Map<String, Value>,
     board: Vec<BoardPost>,
@@ -111,13 +166,14 @@ struct AppState {
 }
 
 impl AppState {
-    fn new(roster: Vec<DeskSpec>, board: Vec<BoardPost>) -> Self {
+    fn new(club_mode: String, roster: Vec<DeskSpec>, board: Vec<BoardPost>) -> Self {
         let mut office = Map::new();
         for d in &roster {
             office.insert(d.id.clone(), json!({"events": [], "status": "idle"}));
         }
         let next_post_id = board.iter().map(|p| p.id).max().unwrap_or(0) + 1;
         Self {
+            club_mode,
             roster,
             office,
             board,
@@ -273,6 +329,7 @@ impl AppState {
         let ag_skill = antigravity_skill_path();
         let oc_cmd = opencode_command_path();
         json!({
+            "club_mode": self.club_mode,
             "office": self.office,
             "roster": self.roster.iter().map(DeskSpec::to_json).collect::<Vec<_>>(),
             "board_count": self.board.len(),
@@ -319,14 +376,77 @@ fn opencode_command_path() -> PathBuf {
     xdg_config_dir().join("opencode/commands/nightshift.md")
 }
 
-fn club_path() -> PathBuf {
+fn nightshift_dir() -> PathBuf {
     if let Some(p) = env::var_os("NIGHTSHIFT_CLUB") {
-        return PathBuf::from(p);
+        let path = PathBuf::from(p);
+        if let Some(parent) = path.parent() {
+            return parent.to_path_buf();
+        }
     }
     env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(xdg_config_dir)
-        .join("Nightshift/club.md")
+        .join("Nightshift")
+}
+
+fn club_mode_path() -> PathBuf {
+    nightshift_dir().join("mode.txt")
+}
+
+fn load_club_mode() -> String {
+    if let Ok(raw) = fs::read_to_string(club_mode_path()) {
+        return normalize_mode(&raw).to_string();
+    }
+    "research".to_string()
+}
+
+fn save_club_mode(mode: &str) {
+    let path = club_mode_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(&path, normalize_mode(mode));
+}
+
+fn club_path_for(mode: &str) -> PathBuf {
+    let mode = normalize_mode(mode);
+    if let Some(p) = env::var_os("NIGHTSHIFT_CLUB") {
+        let base = PathBuf::from(p);
+        if mode == "research" {
+            return base;
+        }
+        return base
+            .parent()
+            .unwrap_or(&base)
+            .join("club-coding.md");
+    }
+    nightshift_dir().join(format!("club-{mode}.md"))
+}
+
+fn load_or_create_club_md(mode: &str) -> String {
+    let mode = normalize_mode(mode);
+    let path = club_path_for(mode);
+    if let Ok(md) = fs::read_to_string(&path)
+        && !md.trim().is_empty()
+    {
+        return md;
+    }
+    // Migrate legacy club.md into club-research.md if present
+    if mode == "research" && env::var_os("NIGHTSHIFT_CLUB").is_none() {
+        let legacy = nightshift_dir().join("club.md");
+        if let Ok(md) = fs::read_to_string(&legacy)
+            && !md.trim().is_empty()
+        {
+            let _ = fs::write(&path, &md);
+            return md;
+        }
+    }
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let default_md = default_md_for(mode);
+    let _ = fs::write(&path, default_md);
+    default_md.to_string()
 }
 
 fn progress_path() -> PathBuf {
@@ -472,20 +592,6 @@ fn load_progress_board() -> Vec<BoardPost> {
     posts
 }
 
-fn load_or_create_club_md() -> String {
-    let path = club_path();
-    if let Ok(md) = fs::read_to_string(&path)
-        && !md.trim().is_empty()
-    {
-        return md;
-    }
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let _ = fs::write(&path, DEFAULT_CLUB_MD);
-    DEFAULT_CLUB_MD.to_string()
-}
-
 fn clean_id(raw: &str) -> String {
     raw.trim()
         .trim_matches('`')
@@ -497,8 +603,8 @@ fn clean_id(raw: &str) -> String {
         .collect()
 }
 
-fn parse_club_md(md: &str) -> Vec<DeskSpec> {
-    let defaults = parse_table_rows(DEFAULT_CLUB_MD);
+fn parse_club_md(md: &str, mode: &str) -> Vec<DeskSpec> {
+    let defaults = parse_table_rows(default_md_for(mode));
     let mut parsed = parse_table_rows(md);
     if parsed.is_empty() {
         return defaults;
@@ -945,15 +1051,21 @@ fn watch(state: State) {
     let started = SystemTime::now();
     let mut offsets: HashMap<PathBuf, Cursor> = HashMap::new();
     let mut tracker = Tracker::default();
-    let mut last_club_mod = fs::metadata(club_path()).and_then(|m| m.modified()).ok();
+    let mut watched_mode = state.lock().unwrap().club_mode.clone();
+    let mut last_club_mod = fs::metadata(club_path_for(&watched_mode))
+        .and_then(|m| m.modified())
+        .ok();
 
     loop {
-        // Reload club.md if edited externally on disk
-        let cur_club_mod = fs::metadata(club_path()).and_then(|m| m.modified()).ok();
-        if cur_club_mod != last_club_mod {
+        // Reload active mode's club.md if edited externally on disk
+        let cur_mode = state.lock().unwrap().club_mode.clone();
+        let cur_path = club_path_for(&cur_mode);
+        let cur_club_mod = fs::metadata(&cur_path).and_then(|m| m.modified()).ok();
+        if cur_mode != watched_mode || cur_club_mod != last_club_mod {
+            watched_mode = cur_mode.clone();
             last_club_mod = cur_club_mod;
-            if let Ok(md) = fs::read_to_string(club_path()) {
-                let roster = parse_club_md(&md);
+            if let Ok(md) = fs::read_to_string(&cur_path) {
+                let roster = parse_club_md(&md, &cur_mode);
                 state.lock().unwrap().apply_roster(roster);
             }
         }
@@ -1247,8 +1359,45 @@ fn respond(mut r: Request, state: &State, port: u16) {
         return;
     }
 
+    if path == "/api/mode" && r.method() == &Method::Post {
+        let data = match read_json_body(&mut r, 4096) {
+            Ok(v) => v,
+            Err(code) => {
+                let _ = r.respond(Response::empty(code));
+                return;
+            }
+        };
+        let mode = normalize_mode(data["mode"].as_str().unwrap_or("research"));
+        save_club_mode(mode);
+        let md = load_or_create_club_md(mode);
+        let roster = parse_club_md(&md, mode);
+        {
+            let mut s = state.lock().unwrap();
+            s.club_mode = mode.to_string();
+            s.apply_roster(roster.clone());
+        }
+        let synced = if data["sync"].as_bool().unwrap_or(true) {
+            Some(sync_skills(&md))
+        } else {
+            None
+        };
+        respond_json(
+            r,
+            200,
+            json!({
+                "ok": true,
+                "mode": mode,
+                "path": club_path_for(mode).to_string_lossy(),
+                "roster": roster.iter().map(DeskSpec::to_json).collect::<Vec<_>>(),
+                "synced": synced,
+            }),
+        );
+        return;
+    }
+
     if path == "/api/club" && r.method() == &Method::Get {
-        let md = load_or_create_club_md();
+        let mode = state.lock().unwrap().club_mode.clone();
+        let md = load_or_create_club_md(&mode);
         let ag_path = antigravity_skill_path();
         let oc_path = opencode_command_path();
         let roster: Vec<Value> = state
@@ -1262,9 +1411,10 @@ fn respond(mut r: Request, state: &State, port: u16) {
             r,
             200,
             json!({
-                "path": club_path().to_string_lossy(),
+                "mode": mode,
+                "path": club_path_for(&mode).to_string_lossy(),
                 "markdown": md,
-                "default_markdown": DEFAULT_CLUB_MD,
+                "default_markdown": default_md_for(&mode),
                 "roster": roster,
                 "skills": {
                     "antigravity_path": ag_path.to_string_lossy(),
@@ -1289,7 +1439,8 @@ fn respond(mut r: Request, state: &State, port: u16) {
             let _ = r.respond(Response::empty(400));
             return;
         };
-        let path = club_path();
+        let mode = state.lock().unwrap().club_mode.clone();
+        let path = club_path_for(&mode);
         if let Some(parent) = path.parent()
             && let Err(e) = fs::create_dir_all(parent)
         {
@@ -1300,7 +1451,7 @@ fn respond(mut r: Request, state: &State, port: u16) {
             respond_json(r, 500, json!({"ok": false, "error": e.to_string()}));
             return;
         }
-        let roster = parse_club_md(md);
+        let roster = parse_club_md(md, &mode);
         state.lock().unwrap().apply_roster(roster.clone());
         let synced = if data["sync"].as_bool().unwrap_or(true) {
             Some(sync_skills(md))
@@ -1312,6 +1463,7 @@ fn respond(mut r: Request, state: &State, port: u16) {
             200,
             json!({
                 "ok": true,
+                "mode": mode,
                 "path": path.to_string_lossy(),
                 "roster": roster.iter().map(DeskSpec::to_json).collect::<Vec<_>>(),
                 "synced": synced,
@@ -1321,7 +1473,8 @@ fn respond(mut r: Request, state: &State, port: u16) {
     }
 
     if path == "/api/club/sync" && r.method() == &Method::Post {
-        let md = load_or_create_club_md();
+        let mode = state.lock().unwrap().club_mode.clone();
+        let md = load_or_create_club_md(&mode);
         let synced = sync_skills(&md);
         let code = if synced["ok"].as_bool().unwrap_or(false) {
             200
@@ -1546,10 +1699,11 @@ fn main() {
         }
     };
     let server = Arc::new(server);
-    let club_md = load_or_create_club_md();
-    let roster = parse_club_md(&club_md);
+    let club_mode = load_club_mode();
+    let club_md = load_or_create_club_md(&club_mode);
+    let roster = parse_club_md(&club_md, &club_mode);
     let board = load_progress_board();
-    let state = Arc::new(Mutex::new(AppState::new(roster, board)));
+    let state = Arc::new(Mutex::new(AppState::new(club_mode, roster, board)));
     let watcher = state.clone();
     thread::spawn(move || watch(watcher));
     for _ in 0..4 {

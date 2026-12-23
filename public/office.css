@@ -30,6 +30,10 @@ svg{display:block}
 .nav{padding:0;gap:2px}.nav button,#close,#club-close,#agent-close,#board-close{width:27px;height:26px;font:20px/1 system-ui,sans-serif;color:#d8d8ec}.nav span,#reset{width:auto;font:12px 'Segoe UI',system-ui,sans-serif;color:#dcdcef;padding:0 7px}
 .hud-link{padding:2px 7px;font-size:12px;color:#ddd9f8;gap:5px}
 .hud-link b{background:#2d2848;color:#e7e1ff;padding:1px 6px;border-radius:10px;font-size:11px;font-weight:600}
+.mode-switch{padding:2px;border-radius:8px}
+.mode-switch button{padding:2px 8px;font-size:11px}
+.club-bar-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.club-bar-row .floor-tabs{margin-bottom:0}
 #hints{width:26px;height:26px;font-size:12px;font-weight:700;color:var(--dim);border:1px solid #35354c}
 #hints[aria-pressed=true]{background:#363057;color:#fff;border-color:#7d6cc7}
 .connection,.badge,.tag{gap:7px}
