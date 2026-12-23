@@ -1,0 +1,5 @@
+# Exclude build, packaging, art, and smoke-test scripts from GitHub's language bar
+*.ps1 linguist-detectable=false
+*.nsi linguist-detectable=false
+*.cmd linguist-detectable=false
+*.py linguist-detectable=false
