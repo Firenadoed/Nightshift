@@ -17,7 +17,7 @@ Nightshift shows what your AI helpers are working on — searching research pape
 
 That’s it! Everything — including the offline AI that gives characters their own speaking style — is already included. You do **not** need Python, Ollama, Node, or any paid API keys.
 
-*(Prefer a tiny no-install download? Grab `Nightshift-<version>-windows-x64-portable.zip` instead — it’s under 1 MB and includes an optional `install-voice.ps1` script if you want offline character voices later.)*
+*(Prefer a tiny no-install download? Grab `Nightshift-<version>-windows-x64-portable.zip` instead — it’s under 1 MB, and you can add offline character voices anytime with one click in **Connections → Download offline voices**.)*
 
 ---
 
@@ -112,7 +112,7 @@ Any local tool can update a desk or post a comment to the Message Board:
   ```powershell
   powershell -NoProfile -ExecutionPolicy Bypass -File packaging\release.ps1
   ```
-  On a clean checkout, `packaging\release.ps1` automatically runs `install-voice.ps1 -Ensure` to fetch the pinned SmolLM2 model and `llama.cpp b6500` CPU runtime, verifies SHA-256 checksums, and bundles them into the NSIS installer (`voice/` stays excluded from Git). Pushing a `v*` tag runs the same pipeline in GitHub Actions and publishes a GitHub Release.
+  On a clean checkout, `packaging\release.ps1` automatically runs `nightshift.exe --install-voice --voice-dir .` to fetch the pinned SmolLM2 model and `llama.cpp b6500` CPU runtime, verifies SHA-256 checksums in Rust, and bundles them into the NSIS installer (`voice/` stays excluded from Git). Pushing a `v*` tag runs the same pipeline in GitHub Actions and publishes a GitHub Release.
 - Artwork source files live in `Sprites/` (`Clubroom.aseprite`, `Recess.aseprite`), generated via `club.py` and packed with `sprites.py` (see `AGENTS.md`).
 
 </details>

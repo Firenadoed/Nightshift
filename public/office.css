@@ -3,6 +3,7 @@ html,body{height:100%;margin:0;background:#12121e;color:#f2f2fc;font:14px 'Segoe
 .bar,.nav,h2,button,.connection,.profile,.badge,.row,.tag,.obj-tag,.hud{display:flex;align-items:center}
 button{background:transparent;border:0;color:inherit;cursor:pointer;border-radius:7px;font:inherit;font-weight:500;gap:8px;justify-content:center;transition:background .18s,color .18s,opacity .18s}
 button:hover{background:#303047;color:white}button:focus-visible{outline:2px solid var(--purple)}button:disabled{opacity:.4;cursor:default}
+[hidden]{display:none!important}
 svg{display:block}
 .stage{position:relative;width:100vw;height:100dvh;background:radial-gradient(#262638 1px,transparent 1px) 0 0/22px 22px,#12121e;overflow:hidden}
 #viewport{position:absolute;inset:0;display:grid;place-items:center;container-type:size;touch-action:none;cursor:grab;padding:12px}

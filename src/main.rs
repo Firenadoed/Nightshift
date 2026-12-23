@@ -560,6 +560,7 @@ impl AppState {
             "chat_count": self.chat.len(),
             "connections": {
                 "local_voice": voice::installed(),
+                "voice_install": voice::install_status(),
                 "folders": self.folders,
                 "opted_in": self.opted_in,
                 "sessions": self.connected_sessions.iter().map(|(id, thr)| json!({"id": id, "thread": thr})).collect::<Vec<_>>(),
@@ -1950,6 +1951,14 @@ fn respond(mut r: Request, state: &State, port: u16) {
 
     let path = r.url().split('?').next().unwrap_or("/");
 
+    if path == "/api/voice/install" && r.method() == &Method::Post {
+        match voice::start_install_async() {
+            Ok(()) => respond_json(r, 200, json!({"ok": true})),
+            Err(e) => respond_json(r, 409, json!({"ok": false, "error": e})),
+        }
+        return;
+    }
+
     if path == "/api/voice" && r.method() == &Method::Post {
         match read_json_body(&mut r, 2048) {
             Ok(input) => respond_json(r, 200, json!({"line": voice::generate(&input)})),
@@ -2642,12 +2651,30 @@ fn open_app_window(url: &str) -> Option<Child> {
 }
 
 fn main() {
+    let args: Vec<String> = env::args().collect();
+    if args.iter().any(|a| a == "--install-voice") {
+        let dir = args
+            .windows(2)
+            .find(|w| w[0] == "--voice-dir")
+            .map(|w| PathBuf::from(&w[1]))
+            .or_else(|| env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)))
+            .unwrap_or_else(|| PathBuf::from("."));
+        match voice::install_to(&dir, true, |msg| println!("{msg}")) {
+            Ok(bytes) => {
+                println!("Local dialogue installed: {bytes} bytes");
+                return;
+            }
+            Err(e) => {
+                eprintln!("Voice install failed: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
     let port = env::var("NIGHTSHIFT_PORT")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(5174);
     let url = format!("http://127.0.0.1:{port}");
-    let args: Vec<String> = env::args().collect();
     let headless = args.iter().any(|a| a == "--no-open" || a == "--server");
     let server = match Server::http(("127.0.0.1", port)) {
         Ok(s) => s,

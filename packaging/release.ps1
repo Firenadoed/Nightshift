@@ -43,7 +43,6 @@ Copy-Item "$Root\packaging\icon.ico" $Stage
 Copy-Item "$Root\README.md" $Stage
 Copy-Item "$Root\LICENSE" $Stage
 Copy-Item "$Root\connector\index.ts" "$Stage\connector"
-Copy-Item "$Root\install-voice.ps1" $Stage
 
 $Portable = "$Dist\Nightshift-$Version-windows-x64-portable.zip"
 if (Test-Path $Portable) { Remove-Item -Force $Portable }
@@ -61,9 +60,9 @@ if (-not $SkipInstaller) {
     }
   }
   if ($makensisPath) {
-    # Fetch pinned dependencies on a clean checkout, before compiling setup.
-    & "$Root\install-voice.ps1" -Ensure
-    if ($LASTEXITCODE -ne 0) { throw "install-voice.ps1 failed ($LASTEXITCODE)" }
+    # Fetch pinned dependencies on a clean checkout using Nightshift's built-in verifier.
+    & $Exe --install-voice --voice-dir $Root
+    if ($LASTEXITCODE -ne 0) { throw "nightshift --install-voice failed ($LASTEXITCODE)" }
     & $makensisPath "/DVERSION=$Version" "$Root\packaging\Nightshift.nsi"
     if ($LASTEXITCODE -ne 0) { throw "makensis failed ($LASTEXITCODE)" }
     $Installer = "$Dist\Nightshift-Setup-$Version.exe"

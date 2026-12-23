@@ -127,6 +127,18 @@ async function phrase(seat,facts,key){
     return (await response.json()).line||''
   }catch{return ''}
 }
+$('voice-install').onclick=async()=>{
+  const btn=$('voice-install'),out=$('voice-result')
+  btn.disabled=true;out.textContent='Starting offline voice download…'
+  try{
+    const r=await fetch('/api/voice/install',{method:'POST'})
+    const j=await r.json().catch(()=>({}))
+    if(!r.ok||!j.ok)throw Error(j.error||`HTTP ${r.status}`)
+  }catch(e){
+    out.textContent=`Download failed: ${e.message}`
+    btn.disabled=false
+  }
+}
 $('voice-test').onclick=async()=>{
   const button=$('voice-test'),out=$('voice-result'),j=chosen%6
   button.disabled=true
@@ -267,8 +279,17 @@ function draw(){
   $('obj-connect').style.setProperty('--state',connState)
 
   const sk=data.connections?.skills||{}
-  voice.disabled=!data.connections?.local_voice
-  $('voice-state').textContent=voice.disabled?'Template fallback · model not installed':'Local CPU · SmolLM2 135M'
+  const hasVoice=!!data.connections?.local_voice
+  const vi=data.connections?.voice_install||{state:'idle',message:''}
+  voice.disabled=!hasVoice
+  $('voice-state').textContent=hasVoice?'Local CPU · SmolLM2 135M':vi.state==='installing'?'Downloading…':'Template fallback · model not installed'
+  const viBtn=$('voice-install')
+  viBtn.hidden=hasVoice
+  viBtn.disabled=vi.state==='installing'
+  viBtn.textContent=vi.state==='installing'?'Downloading…':'Download offline voices (~122 MB)'
+  if(vi.message&&(vi.state==='installing'||vi.state==='error'||(vi.state==='done'&&!$('voice-result').textContent.includes('SmolLM2')))){
+    $('voice-result').textContent=vi.message
+  }
   $('skills-status').textContent=(sk.antigravity&&sk.opencode)?'Synced':'Needs sync'
   $('h-ag').className='harness-pill '+(opted?'active':data.connections?.folders?'ready':'')
   $('ag').textContent=opted?`Connected (${opted} ${opted===1?'session':'sessions'})`:(data.connections?.folders?'Standby · run /nightshift':'Waiting for /nightshift')
