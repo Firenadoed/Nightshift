@@ -73,7 +73,20 @@ const isCheckInPost=p=>{
   const imgs=Array.isArray(p.images)?p.images:[]
   if(dets.length||imgs.length)return false
   const b=String(p.body||'').toLowerCase()
-  return b.startsWith('joined the club session')||b.startsWith('checked in ')||b.startsWith('connected from ')||b.startsWith('just hopped into the clubroom')||b==='connected via /nightshift'||b==='session disconnected'
+  return b.startsWith('joined the club session')
+    ||b.startsWith('checked in ')
+    ||b.startsWith('connected from ')
+    ||b.startsWith('just hopped into the clubroom')
+    ||b==='connected via /nightshift'
+    ||b==='session disconnected'
+    ||b.startsWith('passed the next task over to ')
+    ||b.startsWith('asked ')&&b.includes(' to handle the next part')
+    ||b.startsWith('handed off a piece of work to ')
+    ||b.startsWith('taking over as ')
+    ||b.startsWith('picked up the ')&&b.includes(' assignment')
+    ||b.startsWith('jumping in as ')
+    ||b.startsWith('delegating to ')
+    ||b.startsWith('assigned: ')
 }
 const detailSummaryLabel=dets=>{
   const files=dets.filter(d=>d.startsWith('FILE: ')).length
