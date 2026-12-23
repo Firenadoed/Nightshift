@@ -405,11 +405,16 @@ impl AppState {
             images,
             pinned: false,
         };
+        for prev in &mut self.board {
+            if prev.agent == agent && prev.thread == post.thread && prev.status == "working" {
+                prev.status = "done".to_string();
+            }
+        }
         self.next_post_id += 1;
         self.board_rev += 1;
         self.board.insert(0, post.clone());
         self.board.truncate(400);
-        append_progress_md(&post);
+        rewrite_progress_md(&self.board);
         post
     }
 

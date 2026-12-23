@@ -597,12 +597,16 @@ function renderBoard(){
     feed.innerHTML='<div class="post-empty">No progress comments in this thread yet. Post a note below or run <b>/nightshift &lt;project&gt;</b> — everything is saved to <code>progress.md</code>.</div>'
     return
   }
+  const latestByAgent=new Map()
+  for(const p of list){if(!latestByAgent.has(p.agent))latestByAgent.set(p.agent,p.id)}
   const makePostCard=p=>{
     const el=document.createElement('div')
     const dets=Array.isArray(p.details)?p.details:[]
     const imgs=Array.isArray(p.images)?p.images:[]
     const hasDets=dets.length>0
     const isOpen=hasDets&&openPosts.has(p.id)
+    const liveDesk=data.office?.[p.agent]
+    const dispStatus=(p.status==='working'&&(latestByAgent.get(p.agent)!==p.id||liveDesk?.status!=='working'))?'done':p.status
     el.className='post'+(hasDets?' has-details':'')+(isOpen?' open':'')
     if(hasDets)el.tabIndex=0
     const tbadge=selectedThread==='__all__'?`<span class="meta">#${esc(p.thread||'General')}</span>`:''
@@ -617,7 +621,7 @@ function renderBoard(){
       :''
     const mediaHtml=imgs.length?`<div class="post-media">${imgs.map(m=>`<img src="/api/media/${encodeURIComponent(m)}" alt="${esc(m)}" loading="lazy">`).join('')}</div>`:''
     const footHtml=hasDets?`<div class="post-foot"><span class="post-toggle">${esc(detLabel)} ${isOpen?'▴':'▾'}</span></div><div class="post-details">${detHtml}</div>`:''
-    el.innerHTML=`<div class="post-head">${avatar(p.desk_index)}<div class="post-author"><b>${esc(p.role)}</b>${tbadge}</div><div class="post-right"><button type="button" class="pin-btn${p.pinned?' on':''}" title="${p.pinned?'Unpin':'Pin to top'}">${p.pinned?'★ Pinned':'☆ Pin'}</button><span class="badge ${esc(p.status)}"><i></i>${esc(p.status)}</span><time title="${esc(formatDateTime(p.time))}">${formatShortTime(p.time)}</time></div></div><div class="post-body"></div>${mediaHtml}${footHtml}`
+    el.innerHTML=`<div class="post-head">${avatar(p.desk_index)}<div class="post-author"><b>${esc(p.role)}</b>${tbadge}</div><div class="post-right"><button type="button" class="pin-btn${p.pinned?' on':''}" title="${p.pinned?'Unpin':'Pin to top'}">${p.pinned?'★ Pinned':'☆ Pin'}</button><span class="badge ${esc(dispStatus)}"><i></i>${esc(dispStatus)}</span><time title="${esc(formatDateTime(p.time))}">${formatShortTime(p.time)}</time></div></div><div class="post-body"></div>${mediaHtml}${footHtml}`
     el.querySelector('.post-body').textContent=p.body
     el.querySelector('.pin-btn').onclick=async e=>{
       e.stopPropagation()
