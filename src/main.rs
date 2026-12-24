@@ -3024,10 +3024,22 @@ fn respond(mut r: Request, state: &State, port: u16) {
                 } else {
                     format!("Working on: {snippet}")
                 };
-                s.update(&lead, "working", &msg);
+                s.update_desk_only(&lead, "working", &msg);
             }
             "PostToolUse" => {
                 let tool = data["toolCall"]["name"].as_str().unwrap_or("");
+                let tl = tool.to_ascii_lowercase();
+                let target_id = if (tl.contains("libresprite")
+                    || tl.contains("sprite")
+                    || tl.contains("image")
+                    || tl.contains("canvas")
+                    || tl.contains("draw"))
+                    && s.office.contains_key("viz")
+                {
+                    "viz".to_string()
+                } else {
+                    lead.clone()
+                };
                 let args = &data["toolCall"]["args"];
                 let (msg, detail) = match tool {
                     "edit_file" | "write_file" | "write_to_file" | "replace_file_content" => {
@@ -3069,13 +3081,13 @@ fn respond(mut r: Request, state: &State, port: u16) {
                     "" => ("Working on task".to_string(), None),
                     other => (format!("Using {other}"), None),
                 };
-                s.update(&lead, "working", &msg);
+                s.update_desk_only(&target_id, "working", &msg);
                 if let Some(d) = detail {
-                    s.append_detail_to_latest(&lead, Some(&thread), d);
+                    s.append_detail_to_latest(&target_id, Some(&thread), d);
                 }
             }
             "PostInvocation" => {
-                s.update(&lead, "working", "Reviewing tool results");
+                s.update_desk_only(&lead, "working", "Reviewing tool results");
             }
             "Stop" => {
                 // Immediately mark Lead (and any working desks) as done so nothing hangs on Working!
