@@ -724,6 +724,52 @@ fn safe_rel_md(rel: &str) -> Option<PathBuf> {
     Some(out)
 }
 
+fn resolve_note_path(root: &std::path::Path, rel: &std::path::Path, create_parents: bool) -> Option<PathBuf> {
+    let canon_root = fs::canonicalize(root).ok()?;
+    let full = root.join(rel);
+    if !create_parents {
+        let lmeta = fs::symlink_metadata(&full).ok()?;
+        if lmeta.file_type().is_symlink() || !lmeta.is_file() {
+            return None;
+        }
+        let canon = fs::canonicalize(&full).ok()?;
+        if !canon.starts_with(&canon_root) {
+            return None;
+        }
+        return Some(canon);
+    }
+    let file_name = rel.file_name()?;
+    let mut cur = canon_root.clone();
+    if let Some(parent_rel) = rel.parent() {
+        for comp in parent_rel.components() {
+            cur.push(comp);
+            if let Ok(meta) = fs::symlink_metadata(&cur) {
+                if meta.file_type().is_symlink() || !meta.is_dir() {
+                    return None;
+                }
+                let canon_cur = fs::canonicalize(&cur).ok()?;
+                if !canon_cur.starts_with(&canon_root) {
+                    return None;
+                }
+                cur = canon_cur;
+            } else {
+                fs::create_dir(&cur).ok()?;
+            }
+        }
+    }
+    let target = cur.join(file_name);
+    if let Ok(meta) = fs::symlink_metadata(&target) {
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return None;
+        }
+        let canon_target = fs::canonicalize(&target).ok()?;
+        if !canon_target.starts_with(&canon_root) {
+            return None;
+        }
+    }
+    Some(target)
+}
+
 fn collect_md_files(root: &std::path::Path, dir: &std::path::Path, depth: u8, out: &mut Vec<(String, String, u64, u64)>) {
     if depth > 3 || out.len() >= 200 {
         return;
@@ -735,9 +781,15 @@ fn collect_md_files(root: &std::path::Path, dir: &std::path::Path, depth: u8, ou
         if out.len() >= 200 {
             break;
         }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        if path.is_dir() {
+        if ft.is_dir() {
             if matches!(
                 name.as_str(),
                 ".git" | "node_modules" | "target" | ".tools" | "dist" | "voice" | "__pycache__" | ".venv" | "venv"
@@ -745,7 +797,8 @@ fn collect_md_files(root: &std::path::Path, dir: &std::path::Path, depth: u8, ou
                 continue;
             }
             collect_md_files(root, &path, depth + 1, out);
-        } else if name.to_ascii_lowercase().ends_with(".md")
+        } else if ft.is_file()
+            && name.to_ascii_lowercase().ends_with(".md")
             && let Ok(meta) = entry.metadata()
             && let Ok(rel) = path.strip_prefix(root)
         {
@@ -953,13 +1006,33 @@ fn ingest_image(raw_path: &str) -> Option<String> {
     if !is_image_ext(&src) {
         return None;
     }
-    let meta = fs::metadata(&src).ok()?;
-    if !meta.is_file() || meta.len() == 0 || meta.len() > 10_000_000 {
+    let lmeta = fs::symlink_metadata(&src).ok()?;
+    if lmeta.file_type().is_symlink() || !lmeta.is_file() || lmeta.len() == 0 || lmeta.len() > 10_000_000 {
+        return None;
+    }
+    let canon = fs::canonicalize(&src).ok()?;
+    let mut allowed_roots: Vec<PathBuf> = vec![active_data_dir(), env::temp_dir()];
+    if let Some(proj) = active_project_path() {
+        allowed_roots.push(proj);
+    }
+    if let Ok(cwd) = env::current_dir() {
+        allowed_roots.push(cwd);
+    }
+    if let Some(brain) = env::var_os("NIGHTSHIFT_BRAIN") {
+        allowed_roots.push(PathBuf::from(brain));
+    } else {
+        allowed_roots.push(home_dir().join(".gemini/antigravity/brain"));
+    }
+    let in_allowed = allowed_roots
+        .into_iter()
+        .filter_map(|r| fs::canonicalize(r).ok())
+        .any(|r| canon.starts_with(&r));
+    if !in_allowed {
         return None;
     }
     let dir = media_dir();
     let _ = fs::create_dir_all(&dir);
-    let base: String = src
+    let base: String = canon
         .file_name()?
         .to_string_lossy()
         .chars()
@@ -968,7 +1041,7 @@ fn ingest_image(raw_path: &str) -> Option<String> {
         .collect();
     let dest_name = format!("{}-{base}", now());
     let dest = dir.join(&dest_name);
-    fs::copy(&src, &dest).ok()?;
+    fs::copy(&canon, &dest).ok()?;
     Some(dest_name)
 }
 
@@ -2490,7 +2563,10 @@ fn respond(mut r: Request, state: &State, port: u16) {
             respond_json(r, 400, json!({"ok": false, "error": "Invalid markdown path"}));
             return;
         };
-        let full = notes_root_dir().join(&rel);
+        let Some(full) = resolve_note_path(&notes_root_dir(), &rel, false) else {
+            respond_json(r, 404, json!({"ok": false, "error": "Note not found or outside project folder"}));
+            return;
+        };
         match fs::read_to_string(&full) {
             Ok(content) => respond_json(r, 200, json!({"ok": true, "rel": raw_rel, "content": content})),
             Err(e) => respond_json(r, 404, json!({"ok": false, "error": e.to_string()})),
@@ -2515,10 +2591,10 @@ fn respond(mut r: Request, state: &State, port: u16) {
             let _ = r.respond(Response::empty(400));
             return;
         };
-        let full = notes_root_dir().join(&rel);
-        if let Some(parent) = full.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
+        let Some(full) = resolve_note_path(&notes_root_dir(), &rel, true) else {
+            respond_json(r, 400, json!({"ok": false, "error": "Invalid or symlinked note path"}));
+            return;
+        };
         match fs::write(&full, content) {
             Ok(()) => respond_json(r, 200, json!({"ok": true, "rel": raw_rel})),
             Err(e) => respond_json(r, 500, json!({"ok": false, "error": e.to_string()})),
@@ -2539,8 +2615,7 @@ fn respond(mut r: Request, state: &State, port: u16) {
             let _ = r.respond(Response::empty(400));
             return;
         };
-        let full = notes_root_dir().join(&rel);
-        if full.is_file() {
+        if let Some(full) = resolve_note_path(&notes_root_dir(), &rel, false) {
             let _ = Command::new("explorer.exe").arg(&full).spawn();
             respond_json(r, 200, json!({"ok": true}));
         } else {
@@ -3046,7 +3121,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{safe_rel_md, url_decode};
+    use super::{resolve_note_path, safe_rel_md, url_decode};
     use std::path::Path;
 
     #[test]
@@ -3067,5 +3142,18 @@ mod tests {
     fn url_decode_decodes_percent_and_plus() {
         assert_eq!(url_decode("chapters%2Fch%201.md"), "chapters/ch 1.md");
         assert_eq!(url_decode("my+note.md"), "my note.md");
+    }
+
+    #[test]
+    fn resolve_note_path_stays_inside_root() {
+        let root = std::env::temp_dir().join(format!("nightshift-notes-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&root);
+        let rel = safe_rel_md("chapters/ch1.md").unwrap();
+        let target = resolve_note_path(&root, &rel, true).unwrap();
+        std::fs::write(&target, "# Ch 1").unwrap();
+        let read_back = resolve_note_path(&root, &rel, false).unwrap();
+        assert_eq!(read_back, std::fs::canonicalize(&target).unwrap());
+        assert!(resolve_note_path(&root, Path::new("missing.md"), false).is_none());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
