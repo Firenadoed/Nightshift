@@ -2552,6 +2552,18 @@ fn respond(mut r: Request, state: &State, port: u16) {
         return;
     }
 
+    if path == "/api/window/mini" && r.method() == &Method::Post {
+        let docked = tray::dock_mini();
+        respond_json(r, 200, json!({"ok": true, "docked": docked}));
+        return;
+    }
+
+    if path == "/api/window/full" && r.method() == &Method::Post {
+        let restored = tray::restore_full();
+        respond_json(r, 200, json!({"ok": true, "restored": restored}));
+        return;
+    }
+
     if path == "/api/projects" && r.method() == &Method::Get {
         let list = load_projects();
         respond_json(r, 200, json!({"active": list.active, "projects": list.projects}));

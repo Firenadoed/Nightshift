@@ -1371,4 +1371,6 @@ async function sync(){
   }catch{if(online){online=false;draw()}}
   setTimeout(sync,1100)
 }
+$('mini-btn').onclick=()=>{playSfx('pop');fetch('/api/window/mini',{method:'POST'}).catch(()=>{})}
+$('mini-expand').onclick=()=>{playSfx('pop');fetch('/api/window/full',{method:'POST'}).catch(()=>{})}
 sync()

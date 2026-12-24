@@ -1,10 +1,10 @@
 #[cfg(windows)]
-pub fn run_tray(url: String, open_fn: fn(&str)) {
+mod win {
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
     use std::sync::OnceLock;
 
-    type HWND = *mut c_void;
+    pub type HWND = *mut c_void;
     type HINSTANCE = *mut c_void;
     type HICON = *mut c_void;
     type HMENU = *mut c_void;
@@ -13,9 +13,11 @@ pub fn run_tray(url: String, open_fn: fn(&str)) {
     type WPARAM = usize;
     type LPARAM = isize;
     type LRESULT = isize;
+    type BOOL = i32;
 
     const WM_DESTROY: u32 = 0x0002;
     const WM_COMMAND: u32 = 0x0111;
+    const WM_TIMER: u32 = 0x0113;
     const WM_APP: u32 = 0x8000;
     const WM_TRAY: u32 = WM_APP + 1;
     const WM_LBUTTONUP: u32 = 0x0202;
@@ -34,12 +36,32 @@ pub fn run_tray(url: String, open_fn: fn(&str)) {
     const TPM_BOTTOMALIGN: u32 = 0x0020;
 
     const ID_OPEN: usize = 1001;
+    const ID_MINI: usize = 1003;
     const ID_QUIT: usize = 1002;
+    const TIMER_WATCH_MIN: usize = 1;
+
+    const SPI_GETWORKAREA: u32 = 0x0030;
+    const SW_RESTORE: i32 = 9;
+    const SW_MAXIMIZE: i32 = 3;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_SHOWWINDOW: u32 = 0x0040;
+    const HWND_TOPMOST: HWND = -1isize as HWND;
+    const HWND_NOTOPMOST: HWND = -2isize as HWND;
 
     #[repr(C)]
     struct POINT {
         x: i32,
         y: i32,
+    }
+
+    #[repr(C)]
+    struct RECT {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
     }
 
     #[repr(C)]
@@ -129,6 +151,38 @@ pub fn run_tray(url: String, open_fn: fn(&str)) {
         fn DestroyMenu(h_menu: HMENU) -> i32;
         fn GetCursorPos(lp_point: *mut POINT) -> i32;
         fn SetForegroundWindow(hwnd: HWND) -> i32;
+        fn EnumWindows(
+            lp_enum_func: unsafe extern "system" fn(HWND, LPARAM) -> BOOL,
+            l_param: LPARAM,
+        ) -> BOOL;
+        fn IsWindowVisible(hwnd: HWND) -> BOOL;
+        fn IsIconic(hwnd: HWND) -> BOOL;
+        fn IsZoomed(hwnd: HWND) -> BOOL;
+        fn GetWindowTextW(hwnd: HWND, lp_string: *mut u16, n_max_count: i32) -> i32;
+        fn GetClassNameW(hwnd: HWND, lp_class_name: *mut u16, n_max_count: i32) -> i32;
+        fn ShowWindow(hwnd: HWND, n_cmd_show: i32) -> BOOL;
+        fn SetWindowPos(
+            hwnd: HWND,
+            hwnd_insert_after: HWND,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> BOOL;
+        fn SystemParametersInfoW(
+            ui_action: u32,
+            ui_param: u32,
+            pv_param: *mut c_void,
+            f_win_ini: u32,
+        ) -> BOOL;
+        fn SetTimer(
+            hwnd: HWND,
+            n_id_event: usize,
+            u_elapse: u32,
+            lp_timer_func: *const c_void,
+        ) -> usize;
+        fn KillTimer(hwnd: HWND, u_id_event: usize) -> BOOL;
     }
 
     #[link(name = "shell32")]
@@ -140,8 +194,86 @@ pub fn run_tray(url: String, open_fn: fn(&str)) {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
+    unsafe extern "system" fn enum_find_nightshift(hwnd: HWND, l_param: LPARAM) -> BOOL {
+        unsafe {
+            if IsWindowVisible(hwnd) == 0 && IsIconic(hwnd) == 0 {
+                return 1;
+            }
+            let mut cls = [0u16; 64];
+            let clen = GetClassNameW(hwnd, cls.as_mut_ptr(), cls.len() as i32);
+            if clen > 0 {
+                let cname = String::from_utf16_lossy(&cls[..clen as usize]);
+                if cname == "NightshiftTrayWnd" {
+                    return 1;
+                }
+            }
+            let mut buf = [0u16; 256];
+            let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            if len > 0 {
+                let title = String::from_utf16_lossy(&buf[..len as usize]);
+                if title.contains("Nightshift") && title.contains("clubroom") {
+                    let out = l_param as *mut HWND;
+                    *out = hwnd;
+                    return 0;
+                }
+            }
+            1
+        }
+    }
+
+    pub fn find_nightshift_window() -> Option<HWND> {
+        let mut found: HWND = null_mut();
+        unsafe {
+            EnumWindows(enum_find_nightshift, (&mut found as *mut HWND) as LPARAM);
+        }
+        if found.is_null() { None } else { Some(found) }
+    }
+
+    pub fn dock_mini() -> bool {
+        let Some(hwnd) = find_nightshift_window() else {
+            return false;
+        };
+        unsafe {
+            let mut wa = RECT {
+                left: 0,
+                top: 0,
+                right: 1280,
+                bottom: 720,
+            };
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut wa as *mut RECT) as *mut c_void, 0);
+            let avail_w = (wa.right - wa.left).max(320);
+            let avail_h = (wa.bottom - wa.top).max(220);
+            let w = 430.min(avail_w - 16);
+            let h = 285.min(avail_h - 16);
+            let x = wa.right - w - 12;
+            let y = wa.bottom - h - 12;
+            ShowWindow(hwnd, SW_RESTORE);
+            SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW);
+        }
+        true
+    }
+
+    pub fn restore_full() -> bool {
+        let Some(hwnd) = find_nightshift_window() else {
+            return false;
+        };
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                HWND_NOTOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+            ShowWindow(hwnd, SW_MAXIMIZE);
+            SetForegroundWindow(hwnd);
+        }
+        true
+    }
+
     static CTX: OnceLock<(String, fn(&str))> = OnceLock::new();
-    let _ = CTX.set((url, open_fn));
 
     unsafe extern "system" fn wnd_proc(
         hwnd: HWND,
@@ -151,20 +283,46 @@ pub fn run_tray(url: String, open_fn: fn(&str)) {
     ) -> LRESULT {
         unsafe {
             match msg {
+                WM_TIMER => {
+                    if w == TIMER_WATCH_MIN {
+                        if let Some(target) = find_nightshift_window() {
+                            if IsIconic(target) != 0 {
+                                // Instead of minimizing away into the taskbar, dock small in the bottom-right corner!
+                                dock_mini();
+                            } else if IsZoomed(target) != 0 {
+                                // When maximized again, drop always-on-top so it behaves like a normal window.
+                                SetWindowPos(
+                                    target,
+                                    HWND_NOTOPMOST,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                                );
+                            }
+                        }
+                    }
+                    0
+                }
                 WM_TRAY => {
                     let event = (l as u32) & 0xffff;
                     if event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK {
-                        if let Some((u, f)) = CTX.get() {
-                            f(u);
+                        if !restore_full() {
+                            if let Some((u, f)) = CTX.get() {
+                                f(u);
+                            }
                         }
                         return 0;
                     }
                     if event == WM_RBUTTONUP {
                         let menu = CreatePopupMenu();
                         if !menu.is_null() {
-                            let open_lbl = wide("Open Nightshift");
+                            let open_lbl = wide("Open Nightshift (Full)");
+                            let mini_lbl = wide("Mini Corner Mode");
                             let quit_lbl = wide("Quit Nightshift");
                             AppendMenuW(menu, MF_STRING, ID_OPEN, open_lbl.as_ptr());
+                            AppendMenuW(menu, MF_STRING, ID_MINI, mini_lbl.as_ptr());
                             AppendMenuW(menu, MF_SEPARATOR, 0, null());
                             AppendMenuW(menu, MF_STRING, ID_QUIT, quit_lbl.as_ptr());
                             let mut pt = POINT { x: 0, y: 0 };
@@ -188,8 +346,24 @@ pub fn run_tray(url: String, open_fn: fn(&str)) {
                 WM_COMMAND => {
                     let id = w & 0xffff;
                     if id == ID_OPEN {
-                        if let Some((u, f)) = CTX.get() {
-                            f(u);
+                        if !restore_full() {
+                            if let Some((u, f)) = CTX.get() {
+                                f(u);
+                            }
+                        }
+                    } else if id == ID_MINI {
+                        if !dock_mini() {
+                            if let Some((u, f)) = CTX.get() {
+                                f(u);
+                                std::thread::spawn(|| {
+                                    for _ in 0..20 {
+                                        std::thread::sleep(std::time::Duration::from_millis(150));
+                                        if dock_mini() {
+                                            break;
+                                        }
+                                    }
+                                });
+                            }
                         }
                     } else if id == ID_QUIT {
                         DestroyWindow(hwnd);
@@ -197,6 +371,7 @@ pub fn run_tray(url: String, open_fn: fn(&str)) {
                     0
                 }
                 WM_DESTROY => {
+                    KillTimer(hwnd, TIMER_WATCH_MIN);
                     PostQuitMessage(0);
                     0
                 }
@@ -205,85 +380,101 @@ pub fn run_tray(url: String, open_fn: fn(&str)) {
         }
     }
 
-    unsafe {
-        let hinst = GetModuleHandleW(null());
-        let cls_name = wide("NightshiftTrayWnd");
-        let wc = WNDCLASSW {
-            style: 0,
-            lpfn_wnd_proc: wnd_proc,
-            cb_cls_extra: 0,
-            cb_wnd_extra: 0,
-            h_instance: hinst,
-            h_icon: null_mut(),
-            h_cursor: null_mut(),
-            hbr_background: null_mut(),
-            lpsz_menu_name: null(),
-            lpsz_class_name: cls_name.as_ptr(),
-        };
-        RegisterClassW(&wc);
-        let hwnd = CreateWindowExW(
-            0,
-            cls_name.as_ptr(),
-            cls_name.as_ptr(),
-            0,
-            0,
-            0,
-            0,
-            0,
-            null_mut(),
-            null_mut(),
-            hinst,
-            null_mut(),
-        );
-        if hwnd.is_null() {
-            return;
-        }
-        // Load embedded Nightshift icon (resource ID 1); fall back to default app icon.
-        let mut icon = LoadIconW(hinst, 1usize as *const u16);
-        if icon.is_null() {
-            icon = LoadIconW(null_mut(), 32512usize as *const u16);
-        }
-        let mut tip = [0u16; 128];
-        for (slot, ch) in tip
-            .iter_mut()
-            .zip("Nightshift · Research & Coding Clubroom".encode_utf16())
-        {
-            *slot = ch;
-        }
-        let mut nid = NOTIFYICONDATAW {
-            cb_size: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-            h_wnd: hwnd,
-            u_id: 1,
-            u_flags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
-            u_callback_message: WM_TRAY,
-            h_icon: icon,
-            sz_tip: tip,
-            dw_state: 0,
-            dw_state_mask: 0,
-            sz_info: [0; 256],
-            u_version: 0,
-            sz_info_title: [0; 64],
-            dw_info_flags: 0,
-            guid_item: [0; 16],
-            h_balloon_icon: null_mut(),
-        };
-        Shell_NotifyIconW(NIM_ADD, &mut nid);
+    pub fn run_tray(url: String, open_fn: fn(&str)) {
+        let _ = CTX.set((url, open_fn));
+        unsafe {
+            let hinst = GetModuleHandleW(null());
+            let cls_name = wide("NightshiftTrayWnd");
+            let wc = WNDCLASSW {
+                style: 0,
+                lpfn_wnd_proc: wnd_proc,
+                cb_cls_extra: 0,
+                cb_wnd_extra: 0,
+                h_instance: hinst,
+                h_icon: null_mut(),
+                h_cursor: null_mut(),
+                hbr_background: null_mut(),
+                lpsz_menu_name: null(),
+                lpsz_class_name: cls_name.as_ptr(),
+            };
+            RegisterClassW(&wc);
+            let hwnd = CreateWindowExW(
+                0,
+                cls_name.as_ptr(),
+                cls_name.as_ptr(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                null_mut(),
+                null_mut(),
+                hinst,
+                null_mut(),
+            );
+            if hwnd.is_null() {
+                return;
+            }
+            let mut icon = LoadIconW(hinst, 1usize as *const u16);
+            if icon.is_null() {
+                icon = LoadIconW(null_mut(), 32512usize as *const u16);
+            }
+            let mut tip = [0u16; 128];
+            for (slot, ch) in tip
+                .iter_mut()
+                .zip("Nightshift · Research & Coding Clubroom".encode_utf16())
+            {
+                *slot = ch;
+            }
+            let mut nid = NOTIFYICONDATAW {
+                cb_size: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                h_wnd: hwnd,
+                u_id: 1,
+                u_flags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+                u_callback_message: WM_TRAY,
+                h_icon: icon,
+                sz_tip: tip,
+                dw_state: 0,
+                dw_state_mask: 0,
+                sz_info: [0; 256],
+                u_version: 0,
+                sz_info_title: [0; 64],
+                dw_info_flags: 0,
+                guid_item: [0; 16],
+                h_balloon_icon: null_mut(),
+            };
+            Shell_NotifyIconW(NIM_ADD, &mut nid);
+            SetTimer(hwnd, TIMER_WATCH_MIN, 200, null());
 
-        let mut msg = MSG {
-            hwnd: null_mut(),
-            message: 0,
-            w_param: 0,
-            l_param: 0,
-            time: 0,
-            pt: POINT { x: 0, y: 0 },
-            l_private: 0,
-        };
-        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+            let mut msg = MSG {
+                hwnd: null_mut(),
+                message: 0,
+                w_param: 0,
+                l_param: 0,
+                time: 0,
+                pt: POINT { x: 0, y: 0 },
+                l_private: 0,
+            };
+            while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            Shell_NotifyIconW(NIM_DELETE, &mut nid);
         }
-        Shell_NotifyIconW(NIM_DELETE, &mut nid);
     }
+}
+
+#[cfg(windows)]
+pub use win::{dock_mini, restore_full, run_tray};
+
+#[cfg(not(windows))]
+pub fn dock_mini() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub fn restore_full() -> bool {
+    false
 }
 
 #[cfg(not(windows))]
