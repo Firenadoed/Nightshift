@@ -61,8 +61,9 @@ if (-not $SkipInstaller) {
   }
   if ($makensisPath) {
     # Fetch pinned dependencies on a clean checkout using Nightshift's built-in verifier.
-    & $Exe --install-voice --voice-dir $Root
-    if ($LASTEXITCODE -ne 0) { throw "nightshift --install-voice failed ($LASTEXITCODE)" }
+    # Use Start-Process -Wait because Nightshift.exe is a Windows GUI-subsystem binary.
+    $voiceProc = Start-Process -FilePath $Exe -ArgumentList "--install-voice", "--voice-dir", $Root -Wait -NoNewWindow -PassThru
+    if ($voiceProc.ExitCode -ne 0) { throw "nightshift --install-voice failed ($($voiceProc.ExitCode))" }
     & $makensisPath "/DVERSION=$Version" "$Root\packaging\Nightshift.nsi"
     if ($LASTEXITCODE -ne 0) { throw "makensis failed ($LASTEXITCODE)" }
     $Installer = "$Dist\Nightshift-Setup-$Version.exe"
