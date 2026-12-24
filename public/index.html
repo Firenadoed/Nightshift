@@ -82,7 +82,7 @@
 <div class="club-actions"><button id="club-save" class="btn-primary">Save &amp; Sync /nightshift</button><button id="club-reset" class="btn-ghost">Reset default</button><span id="club-status"></span></div>
 </article></dialog>
 
-<dialog id="board-dialog"><div class="bar"><h2>Club Message Board</h2><div class="bar-right"><div class="switch"><button id="btab-feed" class="on" type="button">Board</button><button id="btab-raw" type="button">progress.md</button></div><button id="board-close" aria-label="Close">×</button></div></div><article class="board-wrap">
+<dialog id="board-dialog"><div class="bar"><h2>Club Message Board</h2><div class="bar-right"><div class="switch"><button id="btab-feed" class="on" type="button">Board</button><button id="btab-notes" type="button">Notes (.md)</button><button id="btab-raw" type="button">progress.md</button></div><button id="board-close" aria-label="Close">×</button></div></div><article class="board-wrap">
 <div id="board-view" class="board-layout">
   <div class="thread-col">
     <form id="thread-form" class="thread-form"><input id="new-thread" type="text" placeholder="New project thread…" autocomplete="off"><button type="submit" class="btn-ghost" title="Create thread">+</button></form>
@@ -99,6 +99,18 @@
       <input id="post-body" type="text" placeholder="Post a progress update or comment to this thread…" autocomplete="off">
       <button type="submit" class="btn-primary">Post</button>
     </form>
+  </div>
+</div>
+<div id="board-notes" class="board-layout" hidden>
+  <div class="thread-col">
+    <div class="thread-form"><input id="notes-search" type="search" placeholder="Find .md files…" autocomplete="off"><button id="notes-new" type="button" class="btn-ghost" title="New markdown note">+</button></div>
+    <p class="club-path" id="notes-root"></p>
+    <div id="notes-list" class="thread-list"></div>
+  </div>
+  <div class="feed-col">
+    <div class="thread-head"><b id="note-title">Select a .md file</b><div class="thread-head-actions"><button id="note-open" class="btn-ghost" type="button" hidden>Open in app</button><button id="note-save" class="btn-primary" type="button" hidden>Save</button></div></div>
+    <textarea id="note-editor" class="note-editor" spellcheck="false" placeholder="Click any .md file on the left to view or edit it…"></textarea>
+    <p id="note-status" class="conn-msg"></p>
   </div>
 </div>
 <div id="board-raw" hidden>

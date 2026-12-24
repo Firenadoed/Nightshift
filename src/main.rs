@@ -705,6 +705,85 @@ fn active_data_dir() -> PathBuf {
     nightshift_dir()
 }
 
+fn notes_root_dir() -> PathBuf {
+    if let Some(proj) = active_project_path() {
+        return proj;
+    }
+    active_data_dir()
+}
+
+fn safe_rel_md(rel: &str) -> Option<PathBuf> {
+    let norm = rel.trim().replace('\\', "/");
+    if norm.is_empty() || norm.starts_with('/') || norm.contains(':') || !norm.to_ascii_lowercase().ends_with(".md") {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    for part in norm.split('/') {
+        if part.is_empty() || part == "." || part == ".." {
+            return None;
+        }
+        out.push(part);
+    }
+    Some(out)
+}
+
+fn collect_md_files(root: &std::path::Path, dir: &std::path::Path, depth: u8, out: &mut Vec<(String, String, u64, u64)>) {
+    if depth > 3 || out.len() >= 200 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if out.len() >= 200 {
+            break;
+        }
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if path.is_dir() {
+            if matches!(
+                name.as_str(),
+                ".git" | "node_modules" | "target" | ".tools" | "dist" | "voice" | "__pycache__" | ".venv" | "venv"
+            ) {
+                continue;
+            }
+            collect_md_files(root, &path, depth + 1, out);
+        } else if name.to_ascii_lowercase().ends_with(".md")
+            && let Ok(meta) = entry.metadata()
+            && let Ok(rel) = path.strip_prefix(root)
+        {
+            let rel_s = rel.to_string_lossy().replace('\\', "/");
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            out.push((rel_s, name, meta.len(), modified));
+        }
+    }
+}
+
+fn url_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(s) = std::str::from_utf8(&bytes[i + 1..i + 3])
+            && let Ok(b) = u8::from_str_radix(s, 16)
+        {
+            out.push(b);
+            i += 3;
+            continue;
+        }
+        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
 fn reload_active_club(state: &State) {
     let mode = load_club_mode();
     let md = load_or_create_club_md(&mode);
@@ -2387,6 +2466,89 @@ fn respond(mut r: Request, state: &State, port: u16) {
         }
         rewrite_progress_md(&s.board);
         respond_json(r, 200, json!({"ok": true}));
+        return;
+    }
+
+    if path == "/api/notes" && r.method() == &Method::Get {
+        let root = notes_root_dir();
+        let mut found = Vec::new();
+        collect_md_files(&root, &root, 0, &mut found);
+        found.sort_by(|a, b| b.3.cmp(&a.3));
+        let files: Vec<Value> = found
+            .into_iter()
+            .map(|(rel, name, size, modified)| json!({"rel": rel, "name": name, "size": size, "modified": modified}))
+            .collect();
+        respond_json(r, 200, json!({"root": root.to_string_lossy(), "files": files}));
+        return;
+    }
+
+    if path == "/api/notes/read" && r.method() == &Method::Get {
+        let query = r.url().split_once('?').map(|x| x.1).unwrap_or("");
+        let raw_rel = query
+            .split('&')
+            .find_map(|p| p.strip_prefix("path="))
+            .map(url_decode)
+            .unwrap_or_default();
+        let Some(rel) = safe_rel_md(&raw_rel) else {
+            respond_json(r, 400, json!({"ok": false, "error": "Invalid markdown path"}));
+            return;
+        };
+        let full = notes_root_dir().join(&rel);
+        match fs::read_to_string(&full) {
+            Ok(content) => respond_json(r, 200, json!({"ok": true, "rel": raw_rel, "content": content})),
+            Err(e) => respond_json(r, 404, json!({"ok": false, "error": e.to_string()})),
+        }
+        return;
+    }
+
+    if path == "/api/notes/save" && r.method() == &Method::Post {
+        let data = match read_json_body(&mut r, 524_288) {
+            Ok(v) => v,
+            Err(code) => {
+                let _ = r.respond(Response::empty(code));
+                return;
+            }
+        };
+        let raw_rel = data["path"].as_str().unwrap_or("");
+        let Some(rel) = safe_rel_md(raw_rel) else {
+            respond_json(r, 400, json!({"ok": false, "error": "Filename must end in .md"}));
+            return;
+        };
+        let Some(content) = data["content"].as_str() else {
+            let _ = r.respond(Response::empty(400));
+            return;
+        };
+        let full = notes_root_dir().join(&rel);
+        if let Some(parent) = full.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        match fs::write(&full, content) {
+            Ok(()) => respond_json(r, 200, json!({"ok": true, "rel": raw_rel})),
+            Err(e) => respond_json(r, 500, json!({"ok": false, "error": e.to_string()})),
+        }
+        return;
+    }
+
+    if path == "/api/notes/open" && r.method() == &Method::Post {
+        let data = match read_json_body(&mut r, 4096) {
+            Ok(v) => v,
+            Err(code) => {
+                let _ = r.respond(Response::empty(code));
+                return;
+            }
+        };
+        let raw_rel = data["path"].as_str().unwrap_or("");
+        let Some(rel) = safe_rel_md(raw_rel) else {
+            let _ = r.respond(Response::empty(400));
+            return;
+        };
+        let full = notes_root_dir().join(&rel);
+        if full.is_file() {
+            let _ = Command::new("explorer.exe").arg(&full).spawn();
+            respond_json(r, 200, json!({"ok": true}));
+        } else {
+            respond_json(r, 404, json!({"ok": false, "error": "File not found"}));
+        }
         return;
     }
 

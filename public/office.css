@@ -298,7 +298,10 @@ h4{font-size:10px;letter-spacing:1.35px;color:var(--dim);margin:18px 0 8px}p{fon
 .board-form select,.board-form input{background:#1c1c2c;color:#f2f2fc;border:1px solid #32324a;border-radius:8px;padding:7px 9px;font:13px 'Segoe UI',system-ui,sans-serif}
 .board-form input{flex:1;min-width:180px}
 .board-form select:focus,.board-form input:focus{outline:2px solid var(--purple);border-color:transparent}
-#board-md{width:100%;min-height:360px;resize:vertical;background:#11111c;color:#ececf9;border:1px solid var(--line);border-radius:10px;padding:12px;font:12px/1.55 Consolas,'Cascadia Mono',monospace}
+#board-md,.note-editor{width:100%;min-height:360px;resize:vertical;background:#11111c;color:#ececf9;border:1px solid var(--line);border-radius:10px;padding:12px;font:12px/1.55 Consolas,'Cascadia Mono',monospace}
+.note-editor{flex:1;min-height:320px}
+.note-editor:focus{outline:2px solid var(--purple);border-color:transparent}
+.note-sub{display:block;font-size:10px;color:#7f7c99;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #board-status{font-size:12px;color:var(--green)}
 @media(max-width:720px){#club-cards,.harness-row,.conn-grid{grid-template-columns:1fr}.board-layout{grid-template-columns:1fr}.thread-col{border-right:0;border-bottom:1px solid var(--line);padding-right:0;padding-bottom:10px}.thread-list{max-height:130px}.post-body,.post-foot,.post-details{padding-left:0;margin-left:0}}
 

@@ -876,14 +876,86 @@ async function loadBoard(keepSelection=false){
     renderBoard()
   }catch{}
 }
+let notesFiles=[],selectedNote='',notesQuery=''
+function renderNotesList(){
+  const box=$('notes-list')
+  box.replaceChildren()
+  const q=notesQuery.trim().toLowerCase()
+  const list=q?notesFiles.filter(f=>f.rel.toLowerCase().includes(q)||f.name.toLowerCase().includes(q)):notesFiles
+  if(!list.length){
+    box.innerHTML='<div class="meta" style="padding:8px">No .md files found.</div>'
+    return
+  }
+  for(const f of list){
+    const b=document.createElement('button')
+    b.type='button';b.className='thread-item'+(selectedNote===f.rel?' on':'')
+    const dir=f.rel.includes('/')?f.rel.slice(0,f.rel.lastIndexOf('/')):''
+    b.innerHTML=`<span class="tname" style="flex-direction:column;align-items:flex-start;gap:1px"><span>${esc(f.name)}</span>${dir?`<span class="note-sub">${esc(dir)}</span>`:''}</span>`
+    b.onclick=()=>openNoteFile(f.rel)
+    box.append(b)
+  }
+}
+async function loadNotes(){
+  try{
+    const r=await fetch('/api/notes')
+    const j=await r.json()
+    notesFiles=j.files||[]
+    $('notes-root').textContent=j.root||''
+    renderNotesList()
+  }catch{}
+}
+async function openNoteFile(rel){
+  selectedNote=rel
+  renderNotesList()
+  $('note-title').textContent=rel
+  $('note-status').textContent='Loading…'
+  $('note-save').hidden=false
+  $('note-open').hidden=false
+  try{
+    const r=await fetch('/api/notes/read?path='+encodeURIComponent(rel))
+    const j=await r.json()
+    if(!r.ok||!j.ok)throw Error(j.error||`HTTP ${r.status}`)
+    $('note-editor').value=j.content||''
+    $('note-status').textContent=''
+  }catch(e){$('note-status').textContent=`Read failed: ${e.message}`}
+}
+$('notes-search').oninput=e=>{notesQuery=e.target.value;renderNotesList()}
+$('notes-new').onclick=async()=>{
+  const raw=prompt('New markdown filename (e.g. notes/ideas.md):','notes.md')
+  if(!raw||!raw.trim())return
+  const rel=raw.trim().endsWith('.md')?raw.trim():raw.trim()+'.md'
+  const r=await fetch('/api/notes/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:rel,content:`# ${rel.replace(/\.md$/i,'')}\n\n`})})
+  const j=await r.json().catch(()=>({}))
+  if(r.ok&&j.ok){await loadNotes();await openNoteFile(rel)}
+  else $('note-status').textContent=j.error||'Could not create note.'
+}
+$('note-save').onclick=async()=>{
+  if(!selectedNote)return
+  const b=$('note-save');b.disabled=true;$('note-status').textContent='Saving…'
+  try{
+    const r=await fetch('/api/notes/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:selectedNote,content:$('note-editor').value})})
+    const j=await r.json().catch(()=>({}))
+    if(!r.ok||!j.ok)throw Error(j.error||`HTTP ${r.status}`)
+    $('note-status').textContent='Saved!'
+  }catch(e){$('note-status').textContent=`Save failed: ${e.message}`}
+  b.disabled=false
+}
+$('note-open').onclick=async()=>{
+  if(!selectedNote)return
+  await fetch('/api/notes/open',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:selectedNote})})
+}
 function setBoardTab(tab){
   boardTab=tab
   $('btab-feed').classList.toggle('on',tab==='feed')
+  $('btab-notes').classList.toggle('on',tab==='notes')
   $('btab-raw').classList.toggle('on',tab==='raw')
   $('board-view').hidden=tab!=='feed'
+  $('board-notes').hidden=tab!=='notes'
   $('board-raw').hidden=tab!=='raw'
+  if(tab==='notes')loadNotes()
 }
 $('btab-feed').onclick=()=>setBoardTab('feed')
+$('btab-notes').onclick=()=>setBoardTab('notes')
 $('btab-raw').onclick=()=>setBoardTab('raw')
 async function openBoard(){
   playSfx('chalk')
