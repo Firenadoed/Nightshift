@@ -29,12 +29,13 @@ Everything in Nightshift is built right into the clubroom — click objects in t
 
 | Room Object | What It Does |
 | :--- | :--- |
-| **Blackboard** (back wall) | Opens the **Club Message Board** — see project threads and what every member has done |
+| **Blackboard** (back wall) | Opens the **Club Message Board** — project threads, **Notes (`.md`)**, and `progress.md` |
 | **Bulletin Board** (right wall) | Opens the **Club Roster** — rename desks and assign jobs visually |
 | **Sliding doors or window** (left wall) | Switch between **Floor 1** (daylight) and **Floor 2** (evening) — 12 desks total |
 | **Sleeping cat** (left aisle) | Turns **Recess** on or off. Idle members relax around the room. Every 45–90 seconds, one randomly chosen idle member performs an antic. Each has 15 scenes, shuffled without repeats. |
 | **Any Character** | Opens their details, current job, bio, and recent activity |
-| **Bottom-left Bar** | Open **Connections**, switch **Research / Coding** mode, or jump straight to the **Board** |
+| **Bottom-left Bar** | Open **Connections**, switch **Project Club** folder, toggle **Research / Coding**, or open **Board** and **Chat** |
+| **Bottom-right Bar** | Toggle **`?`** object labels, zoom in/out, or mute/unmute cozy room sound effects |
 
 ---
 
@@ -51,21 +52,23 @@ Want to customize what each desk does? Just type a new **Role name** and **Job**
 
 ---
 
-## Keep Every Project Organized in Threads
+## Project Clubs, Threads & Notes (`.md`)
 
 Click the **Blackboard** (or **Board** in the bottom-left) to open the **Club Message Board**:
 
 ![Threaded Club Message Board with agent avatars](docs/board.png)
 
-- **One place per project:** Create a thread like **`# Thesis`** and click **Set active for agents** — or type `/nightshift #Thesis` in any chat. All updates from every chat and club member on your thesis collect in that single thread.
-- **Clear at a glance:** Every comment shows the member’s **face**, **role**, **status**, and **time** right above what they did.
-- **Filter or export anytime:** Click any member’s face to filter their updates, click **Copy thread** to paste your progress straight into your notes, or view the saved `progress.md` file directly.
+- **One folder = one Project Club:** Pick any project folder from the **Project Club** switcher in the bottom-left bar. Nightshift keeps that project's `progress.md`, threads, and custom roster inside its own `.nightshift/` folder.
+- **Organized by thread:** Create a thread like **`# Thesis`** and click **Set active for agents** — or type `/nightshift #Thesis` in any chat. Smaller side topics can be tucked neatly under **`# General`**.
+- **Rich, clickable updates:** Every post shows the member's **face**, **role**, **status**, and **timestamp**. Click any post to expand edited files, commands, or **inline image previews** (click any image to zoom).
+- **Search, Pin & Daily Recap:** Search across every thread by keyword or filename, **Pin (`★`)** key findings to the top, or click **Daily Recap** to compile today's finished work and edited files into a clean summary you can paste anywhere.
+- **Built-in Notes (`.md`) finder:** Switch to the **Notes (`.md`)** tab inside the Board to search, read, quick-edit, or create `.md` files in your active project folder — or click **Open in app** to launch a note in Obsidian, VS Code, or Notepad.
 
 ---
 
 ## Connecting Your AI Assistant
 
-Nightshift **never** auto-connects to your everyday chats. It only tracks a conversation when you type **`/nightshift`**.
+Nightshift **never** auto-connects to your everyday chats. It only tracks a conversation when you type **`/nightshift`** (and remembers active sessions across restarts until you detach them or run `/nightshift off`).
 
 1. **In Nightshift:** Click the **Bulletin Board → Save & Sync `/nightshift`** (this sets up the `/nightshift` command for both Antigravity and OpenCode automatically).
 2. **In Antigravity:** Type `/nightshift` (or `/nightshift #Thesis`) in any chat. Your main chat takes Desk 01, and any helper agents it spawns automatically sit at their matching desks.
@@ -73,10 +76,13 @@ Nightshift **never** auto-connects to your everyday chats. It only tracks a conv
 
 ---
 
-## Offline Voices & Privacy
+## Everyday Comfort & Privacy
 
+- **Quiet System Tray:** Closing the window minimizes Nightshift to the Windows taskbar tray so it keeps logging updates silently in the background. Left-click the tray icon to reopen, or right-click → **Quit Nightshift** to exit.
+- **Done & Blocked Alerts + Cozy SFX:** Get a desktop notification and soft chime when an agent finishes a long task (`Done`) or needs your approval (`Blocked`), plus gentle room sound effects (1-click mute in the bottom-right).
+- **Read-only Live Chat Drawer:** Click **Chat** in the bottom-left bar to peek at the active conversation from inside the clubroom (kept in memory only; toggleable in **Connections**).
 - **100% local & private:** Nightshift only listens on your own computer (`127.0.0.1`). Nothing is uploaded, and your private prompts and code never leave your PC.
-- **Built-in offline dialogue (0 cloud tokens):** The Windows installer bundles a tiny CPU-only local model (**SmolLM2 135M** via `llama.cpp`, ~122 MB) so characters speak in character while working — completely offline. Open **Connections → Try sample dialogue** to test it, or uncheck it anytime to use built-in text templates instead.
+- **Built-in offline dialogue (0 cloud tokens):** The Windows installer bundles a tiny CPU-only local model (**SmolLM2 135M** via `llama.cpp`, ~122 MB) so characters speak in character and phrase board updates naturally — completely offline. Open **Connections → Try sample dialogue** to test it, or uncheck it anytime to use built-in text templates instead.
 - **Easy uninstall:** Windows **Settings → Apps → Nightshift → Uninstall** removes the app and all bundled offline AI files while keeping your saved club roster and progress logs intact.
 
 ---
