@@ -32,7 +32,7 @@ Everything in Nightshift is built right into the clubroom — click objects in t
 | **Blackboard** (back wall) | Opens the **Club Message Board** — see project threads and what every member has done |
 | **Bulletin Board** (right wall) | Opens the **Club Roster** — rename desks and assign jobs visually |
 | **Sliding doors or window** (left wall) | Switch between **Floor 1** (daylight) and **Floor 2** (evening) — 12 desks total |
-| **Sleeping cat** (left aisle) | Turns **Recess** on or off (idle characters wander and chat) |
+| **Sleeping cat** (left aisle) | Turns **Recess** on or off. Idle members relax around the room. Every 45–90 seconds, one randomly chosen idle member performs an antic. Each has 15 scenes, shuffled without repeats. |
 | **Any Character** | Opens their details, current job, bio, and recent activity |
 | **Bottom-left Bar** | Open **Connections**, switch **Research / Coding** mode, or jump straight to the **Board** |
 
@@ -112,6 +112,6 @@ Any local tool can update a desk or post a comment to the Message Board:
   powershell -NoProfile -ExecutionPolicy Bypass -File packaging\release.ps1
   ```
   On a clean checkout, `packaging\release.ps1` automatically runs `nightshift.exe --install-voice --voice-dir .` to fetch the pinned SmolLM2 model and `llama.cpp b6500` CPU runtime, verifies SHA-256 checksums in Rust, and bundles them into the NSIS installer (`voice/` stays excluded from Git). Pushing a `v*` tag runs the same pipeline in GitHub Actions and publishes a GitHub Release.
-- Artwork source files live in `Sprites/` (`Clubroom.aseprite`, `Recess.aseprite`), generated via `scripts/club.py` and packed with `scripts/sprites.py` (see `AGENTS.md`).
+- Artwork source files live in `Sprites/` (`Clubroom.aseprite`, `Recess.aseprite`, `Antics.aseprite`). After regenerating the base sprites with `scripts/club.py`, run `python -m antics` to rebuild quiet loops, scene sheets and dialogue. Use `prepare.ps1 -Antics` for the native project (see `AGENTS.md`).
 
 </details>

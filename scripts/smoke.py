@@ -23,6 +23,20 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             f.write('{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"write_file","args":"ignored_file"}]}\n')
         t.wait_for_timeout(1800)
         assert t.evaluate('data.office.lead.events.length')==0
+        # A speech bubble alone used to pass the scene check when Ume's PNG failed.
+        offline=browser.new_page()
+        offline.route('**/antics1.png',lambda route:route.abort())
+        offline.goto('http://127.0.0.1:5176/')
+        offline.wait_for_function('online && sheets.get("recess.png")?.naturalWidth')
+        offline.context.set_offline(True)
+        offline.locator('.quiet[data-member="1"]').click()
+        offline.click('#scene')
+        offline.wait_for_selector('.walker.play .joke',timeout=6000)
+        assert offline.locator('.walker.play canvas').evaluate("""canvas=>{
+            const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height)
+            return pixels.data.filter((v,i)=>i%4===3&&v).length>500
+        }"""),'Speech bubble without a visible character'
+        offline.close()
         # Play a character scene and take docs/preview.png of full-room clubroom
         t.locator('#world .walker.quiet').nth(3).click()
         t.locator('#scene').click()
