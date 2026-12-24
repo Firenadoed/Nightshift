@@ -223,6 +223,7 @@ struct AppState {
     opted_in: usize,
     connected_sessions: Vec<(String, String)>,
     detached_sessions: Vec<String>,
+    hook_opted_in: Vec<(String, String)>,
     generation: u64,
 }
 
@@ -261,6 +262,7 @@ impl AppState {
             opted_in: 0,
             connected_sessions: Vec::new(),
             detached_sessions: Vec::new(),
+            hook_opted_in: Vec::new(),
             generation: 0,
         }
     }
@@ -1351,6 +1353,55 @@ fn parse_table_rows(md: &str) -> Vec<DeskSpec> {
     out
 }
 
+fn antigravity_hooks_path() -> PathBuf {
+    home_dir().join(".gemini/config/hooks.json")
+}
+
+fn merge_nightshift_hooks(existing: Value, exe_path: &str) -> Value {
+    let mut root = existing.as_object().cloned().unwrap_or_default();
+    let make_cmd = |ev: &str| {
+        format!("cmd /c if exist \"{exe_path}\" \"{exe_path}\" --hook {ev}")
+    };
+    let handler = |ev: &str| {
+        json!({
+            "type": "command",
+            "command": make_cmd(ev),
+            "timeout": 3
+        })
+    };
+    root.insert(
+        "nightshift".to_string(),
+        json!({
+            "PreInvocation": [handler("PreInvocation")],
+            "PostToolUse": [{
+                "matcher": "*",
+                "hooks": [handler("PostToolUse")]
+            }],
+            "PostInvocation": [handler("PostInvocation")],
+            "Stop": [handler("Stop")]
+        }),
+    );
+    Value::Object(root)
+}
+
+fn sync_antigravity_hooks() -> Result<PathBuf, String> {
+    let path = antigravity_hooks_path();
+    let exe = env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| "Nightshift.exe".to_string());
+    let existing = fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .unwrap_or_else(|| json!({}));
+    let merged = merge_nightshift_hooks(existing, &exe);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let text = serde_json::to_string_pretty(&merged).map_err(|e| e.to_string())?;
+    fs::write(&path, format!("{text}\n")).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
 fn sync_skills(md: &str) -> Value {
     let ag_path = antigravity_skill_path();
     let oc_path = opencode_command_path();
@@ -1362,6 +1413,7 @@ fn sync_skills(md: &str) -> Value {
     };
     let ag_res = write_one(&ag_path, md);
     let oc_res = write_one(&oc_path, md);
+    let hooks_res = sync_antigravity_hooks();
     let mut proj_synced = false;
     if let Some(proj) = active_project_path() {
         let _ = write_one(&proj.join(".agents/skills/nightshift/SKILL.md"), md);
@@ -1371,6 +1423,7 @@ fn sync_skills(md: &str) -> Value {
     json!({
         "ok": ag_res.is_ok() && oc_res.is_ok(),
         "project_synced": proj_synced,
+        "hooks_ok": hooks_res.is_ok(),
         "antigravity": {
             "ok": ag_res.is_ok(),
             "path": ag_path.to_string_lossy(),
@@ -2032,10 +2085,14 @@ fn watch(state: State) {
             }
         }
 
-        // Clear opted-in sessions if user clicked Disconnect sessions, or detach individual sessions
-        let (cur_gen, to_detach) = {
+        // Clear opted-in sessions if user clicked Disconnect sessions, or apply hook opt-ins / detaches
+        let (cur_gen, to_detach, to_opt_in) = {
             let mut s = state.lock().unwrap();
-            (s.generation, std::mem::take(&mut s.detached_sessions))
+            (
+                s.generation,
+                std::mem::take(&mut s.detached_sessions),
+                std::mem::take(&mut s.hook_opted_in),
+            )
         };
         if cur_gen != tracker.generation {
             tracker.generation = cur_gen;
@@ -2046,6 +2103,14 @@ fn watch(state: State) {
             tracker.goals.clear();
             tracker.turns.clear();
         }
+        let mut sessions_changed = false;
+        if !to_opt_in.is_empty() {
+            for (sid, thr) in to_opt_in {
+                tracker.opted_in.insert(sid.clone());
+                tracker.session_threads.insert(sid, thr);
+            }
+            sessions_changed = true;
+        }
         if !to_detach.is_empty() {
             for sid in to_detach {
                 tracker.opted_in.remove(&sid);
@@ -2053,6 +2118,9 @@ fn watch(state: State) {
                 tracker.turns.remove(&sid);
                 tracker.goals.remove(&sid);
             }
+            sessions_changed = true;
+        }
+        if sessions_changed {
             let oc = state.lock().unwrap().opencode_active;
             save_sessions(oc, &tracker.session_threads);
         }
@@ -2624,6 +2692,156 @@ fn respond(mut r: Request, state: &State, port: u16) {
         return;
     }
 
+    if path == "/api/hook" && r.method() == &Method::Post {
+        let data = match read_json_body(&mut r, 65_536) {
+            Ok(v) => v,
+            Err(code) => {
+                let _ = r.respond(Response::empty(code));
+                return;
+            }
+        };
+        let cid = data["conversationId"]
+            .as_str()
+            .or_else(|| data["sessionId"].as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let event = data["hookEventName"].as_str().unwrap_or("").trim();
+        let user_input = data["lastUserInput"].as_str().unwrap_or("").trim();
+        let lower_input = user_input.to_ascii_lowercase();
+        let is_detach = lower_input.contains("/nightshift off")
+            || lower_input.contains("/nightshift stop")
+            || lower_input.contains("/nightshift disconnect");
+        let is_trigger = !is_detach
+            && (lower_input.contains("/nightshift") || lower_input.contains("/nighshift"));
+
+        let mut s = state.lock().unwrap();
+        let lead = s.lead_id();
+        if !cid.is_empty() && is_detach {
+            s.detached_sessions.push(cid.clone());
+            s.connected_sessions.retain(|(id, _)| id != &cid);
+            s.hook_opted_in.retain(|(id, _)| id != &cid);
+            s.opted_in = s.connected_sessions.len();
+            s.update(&lead, "idle", "Detached via /nightshift off");
+            respond_json(r, 200, json!({"ok": true, "detached": true}));
+            return;
+        }
+        let mut opted = !cid.is_empty()
+            && (s.connected_sessions.iter().any(|(id, _)| id == &cid)
+                || s.hook_opted_in.iter().any(|(id, _)| id == &cid));
+        if !cid.is_empty() && is_trigger && !opted {
+            let thread = user_input
+                .split_whitespace()
+                .skip_while(|w| {
+                    let lw = w.to_ascii_lowercase();
+                    !lw.starts_with("/nightshift") && !lw.starts_with("/nighshift")
+                })
+                .nth(1)
+                .map(clean_thread)
+                .filter(|t| !t.is_empty())
+                .map(|t| s.set_active_thread(&t))
+                .unwrap_or_else(|| s.active_thread.clone());
+            s.hook_opted_in.push((cid.clone(), thread.clone()));
+            if !s.connected_sessions.iter().any(|(id, _)| id == &cid) {
+                s.connected_sessions.push((cid.clone(), thread));
+            }
+            s.opted_in = s.connected_sessions.len();
+            opted = true;
+        }
+        if !opted {
+            respond_json(r, 200, json!({"ok": true, "ignored": true}));
+            return;
+        }
+        let thread = s
+            .connected_sessions
+            .iter()
+            .find(|(id, _)| id == &cid)
+            .map(|(_, t)| t.clone())
+            .unwrap_or_else(|| s.active_thread.clone());
+
+        match event {
+            "PreInvocation" => {
+                let snippet: String = user_input.chars().take(72).collect();
+                let msg = if snippet.is_empty() || is_trigger {
+                    "Thinking on the next step".to_string()
+                } else {
+                    format!("Working on: {snippet}")
+                };
+                s.update(&lead, "working", &msg);
+            }
+            "PostToolUse" => {
+                let tool = data["toolCall"]["name"].as_str().unwrap_or("");
+                let args = &data["toolCall"]["args"];
+                let (msg, detail) = match tool {
+                    "edit_file" | "write_file" | "write_to_file" | "replace_file_content" => {
+                        let f = args["Path"]
+                            .as_str()
+                            .or_else(|| args["TargetFile"].as_str())
+                            .and_then(|p| std::path::Path::new(p).file_name())
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| "a file".to_string());
+                        (format!("Editing {f}"), Some(format!("FILE: Edited {f}")))
+                    }
+                    "read_file" | "view_file" => {
+                        let f = args["Path"]
+                            .as_str()
+                            .or_else(|| args["AbsolutePath"].as_str())
+                            .and_then(|p| std::path::Path::new(p).file_name())
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| "a file".to_string());
+                        (format!("Reading {f}"), None)
+                    }
+                    "run_command" => {
+                        let summary = args["toolSummary"]
+                            .as_str()
+                            .or_else(|| args["CommandLine"].as_str())
+                            .unwrap_or("command")
+                            .chars()
+                            .take(64)
+                            .collect::<String>();
+                        (format!("Running: {summary}"), Some(format!("CMD: {summary}")))
+                    }
+                    "search_web" => {
+                        let q = args["query"].as_str().unwrap_or("the web").chars().take(60).collect::<String>();
+                        (format!("Searching online: {q}"), None)
+                    }
+                    "invoke_subagent" => {
+                        let role = args["Role"].as_str().unwrap_or("a club member");
+                        (format!("Delegating to {role}"), None)
+                    }
+                    "" => ("Working on task".to_string(), None),
+                    other => (format!("Using {other}"), None),
+                };
+                s.update(&lead, "working", &msg);
+                if let Some(d) = detail {
+                    s.append_detail_to_latest(&lead, Some(&thread), d);
+                }
+            }
+            "PostInvocation" => {
+                s.update(&lead, "working", "Reviewing tool results");
+            }
+            "Stop" => {
+                // Immediately mark Lead (and any working desks) as done so nothing hangs on Working!
+                let working_ids: Vec<String> = s
+                    .office
+                    .iter()
+                    .filter(|(_, v)| v["status"].as_str() == Some("working"))
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                if working_ids.is_empty() {
+                    s.update(&lead, "done", "Finished turn");
+                } else {
+                    for wid in working_ids {
+                        s.update(&wid, "done", "Finished turn");
+                    }
+                }
+            }
+            _ => {}
+        }
+        respond_json(r, 200, json!({"ok": true}));
+        return;
+    }
+
     if path == "/api/window/mini" && r.method() == &Method::Post {
         let docked = tray::dock_mini();
         respond_json(r, 200, json!({"ok": true, "docked": docked}));
@@ -3044,8 +3262,52 @@ fn open_window_for_tray(url: &str) {
     }
 }
 
+fn run_hook_cli(event_arg: &str, port: u16) {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+
+    let mut raw = Vec::new();
+    let _ = std::io::stdin().take(65_536).read_to_end(&mut raw);
+    let mut payload = serde_json::from_slice::<Value>(&raw).unwrap_or_else(|_| json!({}));
+    if payload["hookEventName"].as_str().unwrap_or("").is_empty() && !event_arg.is_empty() {
+        payload["hookEventName"] = json!(event_arg);
+    }
+    let event_name = payload["hookEventName"]
+        .as_str()
+        .unwrap_or(event_arg)
+        .to_string();
+    let body = serde_json::to_vec(&payload).unwrap_or_else(|_| b"{}".to_vec());
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) {
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
+        let req = format!(
+            "POST /api/hook HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        if stream.write_all(req.as_bytes()).is_ok() && stream.write_all(&body).is_ok() {
+            let mut sink = [0u8; 256];
+            let _ = stream.read(&mut sink);
+        }
+    }
+    if event_name == "Stop" {
+        println!("{{\"decision\":\"allow\"}}");
+    } else {
+        println!("{{}}");
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
+    if let Some(pos) = args.iter().position(|a| a == "--hook") {
+        let ev = args.get(pos + 1).map(String::as_str).unwrap_or("");
+        let port = env::var("NIGHTSHIFT_PORT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(5174);
+        run_hook_cli(ev, port);
+        return;
+    }
     if args.iter().any(|a| a == "--install-voice") {
         let dir = args
             .windows(2)
@@ -3121,7 +3383,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_note_path, safe_rel_md, url_decode};
+    use super::{merge_nightshift_hooks, resolve_note_path, safe_rel_md, url_decode};
     use std::path::Path;
 
     #[test]
@@ -3155,5 +3417,20 @@ mod tests {
         assert_eq!(read_back, std::fs::canonicalize(&target).unwrap());
         assert!(resolve_note_path(&root, Path::new("missing.md"), false).is_none());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn merge_nightshift_hooks_preserves_existing_hooks() {
+        let existing = serde_json::json!({
+            "impeccable": { "Stop": [{ "type": "command", "command": "imp.cmd" }] }
+        });
+        let merged = merge_nightshift_hooks(existing, "E:\\Nightshift\\Nightshift.exe");
+        assert!(merged["impeccable"]["Stop"].is_array());
+        assert!(merged["nightshift"]["PreInvocation"].is_array());
+        assert!(merged["nightshift"]["PostToolUse"][0]["matcher"] == "*");
+        assert!(merged["nightshift"]["Stop"][0]["command"]
+            .as_str()
+            .unwrap()
+            .contains("--hook Stop"));
     }
 }

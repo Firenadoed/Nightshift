@@ -1477,12 +1477,13 @@ function animate(){
   }
 }
 showBreaks();setInterval(animate,50)
-let previous=''
+let previous='',syncFails=0
 async function sync(){
   try{
-    const res=await fetch('/api/status',{signal:AbortSignal.timeout(3500)})
+    const res=await fetch('/api/status',{signal:AbortSignal.timeout(4000)})
     if(!res.ok)throw Error()
     const text=await res.text()
+    syncFails=0
     if(text!==previous||!online){
       const old=data
       if(!online)preloadRecess()
@@ -1493,7 +1494,10 @@ async function sync(){
       checkStatusAlerts(old)
       if(typeof announce==='function')announce(old)
     }
-  }catch{if(online){online=false;draw()}}
+  }catch{
+    syncFails++
+    if(online&&syncFails>=3){online=false;draw()}
+  }
   setTimeout(sync,1100)
 }
 $('mini-btn').onclick=()=>{playSfx('pop');fetch('/api/window/mini',{method:'POST'}).catch(()=>{})}
