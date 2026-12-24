@@ -876,7 +876,130 @@ async function loadBoard(keepSelection=false){
     renderBoard()
   }catch{}
 }
-let notesFiles=[],selectedNote='',notesQuery=''
+let notesFiles=[],selectedNote='',notesQuery='',noteMode='preview'
+function renderMdInline(raw){
+  const codeSpans=[]
+  let s=esc(raw).replace(/`([^`]+)`/g,(_,c)=>{
+    const idx=codeSpans.length
+    codeSpans.push(`<code>${c}</code>`)
+    return `\x00CODE${idx}\x00`
+  })
+  s=s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g,(_,label,href)=>{
+    const safe=/^(https?:\/\/|#)/i.test(href)?href:'#'
+    return `<a href="${safe}" target="_blank" rel="noopener noreferrer">${label}</a>`
+  })
+  s=s.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
+     .replace(/__([^_]+)__/g,'<strong>$1</strong>')
+     .replace(/~~([^~]+)~~/g,'<del>$1</del>')
+     .replace(/(^|[^\w*])\*([^*\n]+)\*(?!\*)/g,'$1<em>$2</em>')
+     .replace(/(^|[^\w_])_([^_\n]+)_(?!_)/g,'$1<em>$2</em>')
+  return s.replace(/\x00CODE(\d+)\x00/g,(_,i)=>codeSpans[+i]||'')
+}
+function splitMdRow(line){
+  return line.trim().replace(/^\|/,'').replace(/\|$/,'').split('|').map(c=>c.trim())
+}
+function isMdTableSep(line){
+  const t=line.trim()
+  return t.includes('|')&&/^\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/.test(t)
+}
+function renderMarkdown(src){
+  const lines=(src||'').replace(/\r\n?/g,'\n').split('\n')
+  const out=[]
+  let i=0
+  while(i<lines.length){
+    const line=lines[i]
+    if(!line.trim()){i++;continue}
+    // Fenced code block
+    const fence=line.match(/^```(\S*)/)
+    if(fence){
+      const code=[]
+      i++
+      while(i<lines.length&&!/^```/.test(lines[i])){code.push(lines[i]);i++}
+      if(i<lines.length)i++
+      out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`)
+      continue
+    }
+    // Headings
+    const hm=line.match(/^(#{1,6})\s+(.*)$/)
+    if(hm){
+      const lvl=hm[1].length
+      out.push(`<h${lvl}>${renderMdInline(hm[2].trim())}</h${lvl}>`)
+      i++;continue
+    }
+    // Horizontal rule
+    if(/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)){
+      out.push('<hr>')
+      i++;continue
+    }
+    // Table (header + separator + body rows)
+    if(line.includes('|')&&i+1<lines.length&&isMdTableSep(lines[i+1])){
+      const headers=splitMdRow(line)
+      const aligns=splitMdRow(lines[i+1]).map(c=>{
+        const l=c.startsWith(':'),r=c.endsWith(':')
+        return l&&r?'center':r?'right':'left'
+      })
+      i+=2
+      const rows=[]
+      while(i<lines.length&&lines[i].trim()&&lines[i].includes('|')){
+        rows.push(splitMdRow(lines[i]));i++
+      }
+      const th=headers.map((h,idx)=>`<th style="text-align:${aligns[idx]||'left'}">${renderMdInline(h)}</th>`).join('')
+      const tb=rows.map(r=>`<tr>${headers.map((_,idx)=>`<td style="text-align:${aligns[idx]||'left'}">${renderMdInline(r[idx]||'')}</td>`).join('')}</tr>`).join('')
+      out.push(`<div class="md-table-wrap"><table><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table></div>`)
+      continue
+    }
+    // Blockquote
+    if(/^\s*>\s?/.test(line)){
+      const bq=[]
+      while(i<lines.length&&/^\s*>\s?/.test(lines[i])){bq.push(lines[i].replace(/^\s*>\s?/,''));i++}
+      out.push(`<blockquote><p>${bq.map(renderMdInline).join('<br>')}</p></blockquote>`)
+      continue
+    }
+    // Unordered / task list
+    if(/^\s*[-*+]\s+/.test(line)){
+      const items=[]
+      while(i<lines.length&&/^\s*[-*+]\s+/.test(lines[i])){
+        const body=lines[i].replace(/^\s*[-*+]\s+/,'')
+        const task=body.match(/^\[([ xX])\]\s+(.*)$/)
+        if(task)items.push(`<li class="md-task"><input type="checkbox"${task[1]!==' '?' checked':''} disabled>${renderMdInline(task[2])}</li>`)
+        else items.push(`<li>${renderMdInline(body)}</li>`)
+        i++
+      }
+      out.push(`<ul>${items.join('')}</ul>`)
+      continue
+    }
+    // Ordered list
+    if(/^\s*\d+\.\s+/.test(line)){
+      const items=[]
+      while(i<lines.length&&/^\s*\d+\.\s+/.test(lines[i])){
+        items.push(`<li>${renderMdInline(lines[i].replace(/^\s*\d+\.\s+/,''))}</li>`);i++
+      }
+      out.push(`<ol>${items.join('')}</ol>`)
+      continue
+    }
+    // Paragraph
+    const para=[]
+    while(i<lines.length&&lines[i].trim()&&!/^(```|#{1,6}\s|\s*>\s?|\s*[-*+]\s+|\s*\d+\.\s+|\s*([-*_])(\s*\1){2,}\s*$)/.test(lines[i])){
+      if(lines[i].includes('|')&&i+1<lines.length&&isMdTableSep(lines[i+1]))break
+      para.push(lines[i]);i++
+    }
+    out.push(`<p>${para.map(renderMdInline).join('<br>')}</p>`)
+  }
+  return out.join('')||'<p class="post-empty">This markdown file is empty.</p>'
+}
+function setNoteMode(mode){
+  noteMode=mode
+  $('note-mode-preview').classList.toggle('on',mode==='preview')
+  $('note-mode-edit').classList.toggle('on',mode==='edit')
+  $('note-preview').hidden=mode!=='preview'
+  $('note-editor').hidden=mode!=='edit'
+  $('note-save').hidden=!selectedNote||mode!=='edit'
+  if(mode==='preview'&&selectedNote){
+    $('note-preview').innerHTML=renderMarkdown($('note-editor').value)
+  }
+}
+$('note-mode-preview').onclick=()=>setNoteMode('preview')
+$('note-mode-edit').onclick=()=>setNoteMode('edit')
 function renderNotesList(){
   const box=$('notes-list')
   box.replaceChildren()
@@ -904,18 +1027,19 @@ async function loadNotes(){
     renderNotesList()
   }catch{}
 }
-async function openNoteFile(rel){
+async function openNoteFile(rel,initialMode='preview'){
   selectedNote=rel
   renderNotesList()
   $('note-title').textContent=rel
   $('note-status').textContent='Loading…'
-  $('note-save').hidden=false
+  $('note-mode-switch').hidden=false
   $('note-open').hidden=false
   try{
     const r=await fetch('/api/notes/read?path='+encodeURIComponent(rel))
     const j=await r.json()
     if(!r.ok||!j.ok)throw Error(j.error||`HTTP ${r.status}`)
     $('note-editor').value=j.content||''
+    setNoteMode(initialMode)
     $('note-status').textContent=''
   }catch(e){$('note-status').textContent=`Read failed: ${e.message}`}
 }
@@ -926,7 +1050,7 @@ $('notes-new').onclick=async()=>{
   const rel=raw.trim().endsWith('.md')?raw.trim():raw.trim()+'.md'
   const r=await fetch('/api/notes/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:rel,content:`# ${rel.replace(/\.md$/i,'')}\n\n`})})
   const j=await r.json().catch(()=>({}))
-  if(r.ok&&j.ok){await loadNotes();await openNoteFile(rel)}
+  if(r.ok&&j.ok){await loadNotes();await openNoteFile(rel,'edit')}
   else $('note-status').textContent=j.error||'Could not create note.'
 }
 $('note-save').onclick=async()=>{
@@ -936,6 +1060,7 @@ $('note-save').onclick=async()=>{
     const r=await fetch('/api/notes/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:selectedNote,content:$('note-editor').value})})
     const j=await r.json().catch(()=>({}))
     if(!r.ok||!j.ok)throw Error(j.error||`HTTP ${r.status}`)
+    $('note-preview').innerHTML=renderMarkdown($('note-editor').value)
     $('note-status').textContent='Saved!'
   }catch(e){$('note-status').textContent=`Save failed: ${e.message}`}
   b.disabled=false

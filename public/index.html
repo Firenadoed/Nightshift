@@ -109,8 +109,9 @@
     <div id="notes-list" class="thread-list"></div>
   </div>
   <div class="feed-col">
-    <div class="thread-head"><b id="note-title">Select a .md file</b><div class="thread-head-actions"><button id="note-open" class="btn-ghost" type="button" hidden>Open in app</button><button id="note-save" class="btn-primary" type="button" hidden>Save</button></div></div>
-    <textarea id="note-editor" class="note-editor" spellcheck="false" placeholder="Click any .md file on the left to view or edit it…"></textarea>
+    <div class="thread-head"><b id="note-title">Select a .md file</b><div class="thread-head-actions"><div class="switch" id="note-mode-switch" hidden><button id="note-mode-preview" class="on" type="button">Preview</button><button id="note-mode-edit" type="button">Edit</button></div><button id="note-open" class="btn-ghost" type="button" hidden>Open in app</button><button id="note-save" class="btn-primary" type="button" hidden>Save</button></div></div>
+    <div id="note-preview" class="note-preview"><p class="post-empty">Click any <code>.md</code> file on the left to read it with formatted headings, tables, and code.</p></div>
+    <textarea id="note-editor" class="note-editor" hidden spellcheck="false" placeholder="Write Markdown here…"></textarea>
     <p id="note-status" class="conn-msg"></p>
   </div>
 </div>
