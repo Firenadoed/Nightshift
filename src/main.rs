@@ -1078,6 +1078,77 @@ fn collect_recent_images(
     }
 }
 
+fn auto_attach_recent_images(
+    s: &mut AppState,
+    agent: &str,
+    thread: &str,
+    since_ms: u64,
+    fallback_root: Option<PathBuf>,
+) {
+    let now_ms = now();
+    let scan_root = active_project_path().or(fallback_root);
+    let Some(root) = scan_root else {
+        return;
+    };
+    let mut recent = Vec::new();
+    collect_recent_images(&root, since_ms, 0, &mut recent);
+    recent.sort_by_key(|a| std::cmp::Reverse(a.1));
+    let recent_names: Vec<String> = s
+        .board
+        .iter()
+        .filter(|p| p.thread == thread && now_ms.saturating_sub(p.time) < 120_000)
+        .flat_map(|p| p.images.iter())
+        .filter_map(|m| m.split_once('-').map(|(_, tail)| tail.to_string()))
+        .collect();
+    let mut added_imgs = Vec::new();
+    let mut added_labels = Vec::new();
+    for (img_path, _) in recent {
+        if added_imgs.len() >= 4 {
+            break;
+        }
+        let raw_name = img_path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let safe_tail: String = raw_name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+            .take(64)
+            .collect();
+        if recent_names.iter().any(|n| n == &safe_tail) {
+            continue;
+        }
+        if let Some(stored) = ingest_image(&img_path.to_string_lossy()) {
+            added_imgs.push(stored);
+            added_labels.push(raw_name);
+        }
+    }
+    if added_imgs.is_empty() {
+        return;
+    }
+    if let Some(post) = s.board.iter_mut().find(|p| {
+        p.agent == agent
+            && p.thread == thread
+            && now_ms.saturating_sub(p.time) < 120_000
+            && p.images.len() < 4
+    }) {
+        for img in added_imgs {
+            if post.images.len() < 4 {
+                post.images.push(img);
+            }
+        }
+        s.board_rev += 1;
+        rewrite_progress_md(&s.board);
+    } else {
+        let summary = format!("Generated visuals: {}", added_labels.join(", "));
+        let dets = added_labels
+            .iter()
+            .map(|n| format!("FILE: Generated {n}"))
+            .collect();
+        s.add_board_post(agent, None, "done", Some(thread), &summary, dets, added_imgs);
+    }
+}
+
 fn ingest_image(raw_path: &str) -> Option<String> {
     let trimmed = raw_path.trim().trim_matches('"');
     if trimmed.is_empty() {
@@ -2462,8 +2533,32 @@ fn respond(mut r: Request, state: &State, port: u16) {
         }
         if s.opencode_active {
             let lead = s.lead_id();
+            let thread = s.active_thread.clone();
             let msg = data["message"].as_str().unwrap_or(status);
+            let tool = data["tool"].as_str().unwrap_or("").trim();
+            if status == "working" && s.hook_turn_started_ms == 0 {
+                s.hook_turn_started_ms = now();
+            }
             s.update(&lead, status, msg);
+            if !tool.is_empty() {
+                s.append_detail_to_latest(&lead, Some(&thread), format!("CMD: {tool}"));
+            }
+            if status == "done" {
+                let now_ms = now();
+                let floor_ms = now_ms.saturating_sub(60_000);
+                let since_ms = if s.hook_turn_started_ms > 0 {
+                    s.hook_turn_started_ms.saturating_sub(2_000).max(floor_ms)
+                } else {
+                    floor_ms
+                };
+                s.hook_turn_started_ms = 0;
+                let fallback = if !cwd.is_empty() {
+                    Some(PathBuf::from(cwd)).filter(|p| p.is_dir())
+                } else {
+                    None
+                };
+                auto_attach_recent_images(&mut s, &lead, &thread, since_ms, fallback);
+            }
         }
         let _ = r.respond(Response::empty(204));
         return;
@@ -2970,70 +3065,11 @@ fn respond(mut r: Request, state: &State, port: u16) {
                     floor_ms
                 };
                 s.hook_turn_started_ms = 0;
-                let scan_root = active_project_path().or_else(|| {
-                    hook_paths
-                        .first()
-                        .map(PathBuf::from)
-                        .filter(|p| p.is_dir())
-                });
-                if let Some(root) = scan_root {
-                    let mut recent = Vec::new();
-                    collect_recent_images(&root, since_ms, 0, &mut recent);
-                    recent.sort_by_key(|a| std::cmp::Reverse(a.1));
-                    let recent_names: Vec<String> = s
-                        .board
-                        .iter()
-                        .filter(|p| p.thread == thread && now_ms.saturating_sub(p.time) < 120_000)
-                        .flat_map(|p| p.images.iter())
-                        .filter_map(|m| m.split_once('-').map(|(_, tail)| tail.to_string()))
-                        .collect();
-                    let mut added_imgs = Vec::new();
-                    let mut added_labels = Vec::new();
-                    for (img_path, _) in recent {
-                        if added_imgs.len() >= 4 {
-                            break;
-                        }
-                        let raw_name = img_path
-                            .file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_default();
-                        let safe_tail: String = raw_name
-                            .chars()
-                            .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
-                            .take(64)
-                            .collect();
-                        if recent_names.iter().any(|n| n == &safe_tail) {
-                            continue;
-                        }
-                        if let Some(stored) = ingest_image(&img_path.to_string_lossy()) {
-                            added_imgs.push(stored);
-                            added_labels.push(raw_name);
-                        }
-                    }
-                    if !added_imgs.is_empty() {
-                        if let Some(post) = s.board.iter_mut().find(|p| {
-                            p.agent == lead
-                                && p.thread == thread
-                                && now_ms.saturating_sub(p.time) < 120_000
-                                && p.images.len() < 4
-                        }) {
-                            for img in added_imgs {
-                                if post.images.len() < 4 {
-                                    post.images.push(img);
-                                }
-                            }
-                            s.board_rev += 1;
-                            rewrite_progress_md(&s.board);
-                        } else {
-                            let summary = format!("Generated visuals: {}", added_labels.join(", "));
-                            let dets = added_labels
-                                .iter()
-                                .map(|n| format!("FILE: Generated {n}"))
-                                .collect();
-                            s.add_board_post(&lead, None, "done", Some(&thread), &summary, dets, added_imgs);
-                        }
-                    }
-                }
+                let fallback = hook_paths
+                    .first()
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_dir());
+                auto_attach_recent_images(&mut s, &lead, &thread, since_ms, fallback);
             }
             _ => {}
         }
@@ -3366,6 +3402,10 @@ fn respond(mut r: Request, state: &State, port: u16) {
             .unwrap_or(status);
         s.api_last_seen = now();
         let logged = s.update(&id, status, msg);
+        if status == "done" {
+            let thr = s.active_thread.clone();
+            auto_attach_recent_images(&mut s, &id, &thr, now().saturating_sub(60_000), None);
+        }
         if let Some(goal) = data.get("goal").and_then(clean_arg) {
             s.office.get_mut(&id).unwrap()["events"][0]["goal"] = json!(goal);
         }
