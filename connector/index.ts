@@ -36,19 +36,25 @@ export default {
     if (ctx?.tool?.hook) {
       await ctx.tool.hook("execute.before", (event) => {
         const tool = String(event?.tool || "").toLowerCase();
-        const label = LABELS[tool] || (tool ? `Using ${tool}` : "Working");
+        const args = event?.args || event?.input || {};
+        const rawPath = args.filePath || args.path || args.file || "";
+        const fileName = rawPath ? String(rawPath).replace(/\\/g, "/").split("/").pop() : "";
+        const rawCmd = args.command || args.cmd || "";
+        const cmdShort = rawCmd ? String(rawCmd).trim().split(/\r?\n/)[0].slice(0, 44) : "";
+        let label = LABELS[tool] || (tool ? `Using ${tool}` : "Working");
+        if (tool.includes("libresprite") || tool.includes("sprite")) {
+          label = `Drawing sprite (${tool.replace(/^libresprite[_:-]?/i, "") || "libresprite"})`;
+        } else if (fileName && (tool === "read" || tool === "edit" || tool === "write" || tool === "patch")) {
+          label = `${tool === "read" ? "Reading" : "Editing"} ${fileName}`;
+        } else if (cmdShort && (tool === "bash" || tool === "shell")) {
+          label = `Running: ${cmdShort}`;
+        }
         send(tool === "question" ? "blocked" : "working", label, tool);
       });
       await ctx.tool.hook("execute.after", (event) => {
-        const tool = String(event?.tool || "").toLowerCase();
         if (event?.status === "error") {
+          const tool = String(event?.tool || "").toLowerCase();
           send("blocked", "A tool reported an error", tool);
-        } else {
-          send(
-            "working",
-            LABELS[tool] ? `Finished ${LABELS[tool].toLowerCase()}` : "Tool call returned",
-            tool
-          );
         }
       });
     }

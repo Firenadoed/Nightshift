@@ -510,6 +510,24 @@ impl AppState {
         self.office = next_office;
     }
 
+    fn update_desk_only(&mut self, id: &str, status: &str, text: &str) {
+        let Some(agent) = self.office.get_mut(id) else {
+            return;
+        };
+        agent["status"] = json!(status);
+        if let Some(history) = agent["events"].as_array_mut() {
+            history.insert(
+                0,
+                json!({
+                    "time": now(),
+                    "text": text.chars().take(240).collect::<String>(),
+                    "status": status
+                }),
+            );
+            history.truncate(40);
+        }
+    }
+
     fn update(&mut self, id: &str, status: &str, text: &str) -> Option<(BoardPost, String)> {
         self.update_in_thread(id, status, text, None)
     }
@@ -2536,12 +2554,30 @@ fn respond(mut r: Request, state: &State, port: u16) {
             let thread = s.active_thread.clone();
             let msg = data["message"].as_str().unwrap_or(status);
             let tool = data["tool"].as_str().unwrap_or("").trim();
+            let tl = tool.to_ascii_lowercase();
+            let target_id = if (tl.contains("libresprite")
+                || tl.contains("sprite")
+                || tl.contains("image")
+                || tl.contains("canvas")
+                || tl.contains("draw"))
+                && s.office.contains_key("viz")
+            {
+                "viz".to_string()
+            } else {
+                lead.clone()
+            };
             if status == "working" && s.hook_turn_started_ms == 0 {
                 s.hook_turn_started_ms = now();
             }
-            s.update(&lead, status, msg);
+            if status == "working" || status == "idle" {
+                s.update_desk_only(&target_id, status, msg);
+            } else {
+                let logged = s.update(&target_id, status, msg);
+                // Keep phrasing non-blocking after lock drop if needed; here we just log cleanly.
+                let _ = logged;
+            }
             if !tool.is_empty() {
-                s.append_detail_to_latest(&lead, Some(&thread), format!("CMD: {tool}"));
+                s.append_detail_to_latest(&target_id, Some(&thread), format!("CMD: {tool}"));
             }
             if status == "done" {
                 let now_ms = now();
@@ -2557,7 +2593,7 @@ fn respond(mut r: Request, state: &State, port: u16) {
                 } else {
                     None
                 };
-                auto_attach_recent_images(&mut s, &lead, &thread, since_ms, fallback);
+                auto_attach_recent_images(&mut s, &target_id, &thread, since_ms, fallback);
             }
         }
         let _ = r.respond(Response::empty(204));
