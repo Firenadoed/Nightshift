@@ -37,8 +37,9 @@ svg{display:block}
 .mode-switch button{padding:2px 8px;font-size:11px}
 .club-bar-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px}
 .club-bar-row .floor-tabs{margin-bottom:0}
-#hints{width:26px;height:26px;font-size:12px;font-weight:700;color:var(--dim);border:1px solid #35354c}
+#hints,#mute-btn{width:26px;height:26px;font-size:12px;font-weight:700;color:var(--dim);border:1px solid #35354c}
 #hints[aria-pressed=true]{background:#363057;color:#fff;border-color:#7d6cc7}
+#mute-btn[aria-pressed=true]{color:#ff9e9e;border-color:#52323c}
 .connection,.badge,.tag{gap:7px}
 i{display:inline-block;width:7px;height:7px;background:var(--state,var(--green));border-radius:50%}
 
@@ -78,8 +79,8 @@ i{display:inline-block;width:7px;height:7px;background:var(--state,var(--green))
 .walker:hover{background:none;filter:brightness(1.12)}
 .walker:before{content:'';position:absolute;width:58%;height:12%;bottom:0;left:21%;border-radius:50%;background:#29182e5c}
 .walker.far:before{display:none}
-.walker .pose{position:absolute;inset:0;background:url(recess.png) 0 0/600% 800%;transform-origin:center bottom}
-.walker .pose.antic{inset:auto auto -5.556% -35.714%;width:171.429%;height:133.333%;background-image:var(--sheet);background-size:1200% 1500%;pointer-events:none}
+.walker .pose{position:absolute;inset:0;transform-origin:center bottom}
+.walker canvas.pose{inset:auto auto -5.556% -35.714%;width:171.429%;height:133.333%;pointer-events:none}
 .walker:has(.antic){z-index:7}
 .walker.quiet[data-member="0"]{z-index:5}
 .walker.quiet.paired{max-width:4%;aspect-ratio:32/72}
@@ -93,8 +94,8 @@ i{display:inline-block;width:7px;height:7px;background:var(--state,var(--green))
 .walker.quiet:has(.reply){z-index:8}
 .walker.quiet:has(.reply) .tag{display:none}
 .walker .joke,.walker .reply{pointer-events:none}
-.walker.quiet .pose{background:url(rest.png) var(--column) 0/600% 1600%;animation:quiet-loop var(--tempo,5s) steps(16,end) var(--delay,0s) infinite}
-@keyframes quiet-loop{0%{background-position-y:0%}100%{background-position-y:106.6667%}}
+.walker.quiet .pose{--frames:48;background:url(rest.png) var(--column) 0/600% calc(100% * var(--frames));animation:quiet-loop var(--tempo,5s) steps(var(--frames),end) var(--delay,0s) infinite}
+@keyframes quiet-loop{from{background-position-y:0%}to{background-position-y:calc(100% * var(--frames) / (var(--frames) - 1))}}
 .walker .tag{top:auto;bottom:100%;left:50%;font-size:clamp(9px,1.4cqw,12px);padding:3px 6px}
 .walker .joke{display:none}
 .walker.play .joke{display:block;position:absolute;bottom:103%;left:50%;transform:translateX(-50%);font-size:clamp(10px,1.55cqw,14px);white-space:nowrap;padding:4px 9px;border:1px solid #46314a;border-radius:8px;background:#fff1d8;color:#352836;font-weight:700;box-shadow:0 2px 0 #30203650}

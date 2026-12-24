@@ -1,5 +1,9 @@
 const $=id=>document.getElementById(id)
-const icons={camera:'M3 7h4l2-3h6l2 3h4v13H3ZM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0'}
+const icons={
+  camera:'M3 7h4l2-3h6l2 3h4v13H3ZM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+  volOn:'M11 5 6 9H3v6h3l5 4ZM15.5 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12',
+  volOff:'M11 5 6 9H3v6h3l5 4ZM22 9l-6 6M16 9l6 6'
+}
 const icon=name=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" width="17" height="17" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[name]}"/></svg>`
 const defaultRoster=[
   {id:'lead',name:'Club Lead',job:'Coordinates the research question, delegates to members, and synthesizes findings'},
@@ -451,10 +455,11 @@ $('cm-research').onclick=()=>switchClubMode('research')
 $('cm-coding').onclick=()=>switchClubMode('coding')
 
 // Room object actions
-$('obj-floor').onclick=()=>choose((chosen+6)%12)
+$('obj-floor').onclick=()=>{playSfx('door');choose((chosen+6)%12)}
 $('obj-window').onclick=$('obj-floor').onclick
-$('obj-connect').onclick=()=>{$('sync-action').textContent='';$('oc-action').textContent='';$('settings').showModal()}
+$('obj-connect').onclick=()=>{playSfx('pop');$('sync-action').textContent='';$('oc-action').textContent='';$('settings').showModal()}
 $('obj-club').onclick=async()=>{
+  playSfx('paper')
   $('club-status').textContent='Loading…'
   clubMode='visual';clubFloor=floor()
   $('tab-visual').classList.add('on');$('tab-raw').classList.remove('on')
@@ -558,41 +563,94 @@ $('proj-add').onclick=async()=>{
   b.disabled=false
 }
 
-// Blocked / Done desktop notifications + optional soft Web Audio chime
-const alertsToggle=$('opt-alerts'),chimeToggle=$('opt-chime')
+// Blocked / Done desktop notifications + cozy Web Audio clubroom SFX
+const alertsToggle=$('opt-alerts'),chimeToggle=$('opt-chime'),muteBtn=$('mute-btn')
 alertsToggle.checked=localStorage.nightshiftAlerts!=='off'
 chimeToggle.checked=localStorage.nightshiftChime!=='off'
+function syncMuteUI(){
+  const muted=!chimeToggle.checked
+  muteBtn.setAttribute('aria-pressed',String(muted))
+  muteBtn.innerHTML=icon(muted?'volOff':'volOn')
+  muteBtn.title=muted?'Unmute sound effects':'Mute sound effects'
+}
+syncMuteUI()
 alertsToggle.onchange=()=>{
   localStorage.nightshiftAlerts=alertsToggle.checked?'on':'off'
   if(alertsToggle.checked&&'Notification'in window&&Notification.permission==='default')Notification.requestPermission().catch(()=>{})
 }
-chimeToggle.onchange=()=>{localStorage.nightshiftChime=chimeToggle.checked?'on':'off'}
+chimeToggle.onchange=()=>{localStorage.nightshiftChime=chimeToggle.checked?'on':'off';syncMuteUI()}
+muteBtn.onclick=()=>{chimeToggle.checked=!chimeToggle.checked;localStorage.nightshiftChime=chimeToggle.checked?'on':'off';syncMuteUI();if(chimeToggle.checked)playSfx('pop')}
+
 let audioCtx=null
-function playChime(kind){
-  if(!chimeToggle.checked)return
+function getAudio(){
+  if(!chimeToggle.checked)return null
   try{
     audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)()
-    const notes=kind==='blocked'?[523.25,440]:[523.25,659.25]
-    notes.forEach((freq,idx)=>{
-      const osc=audioCtx.createOscillator(),gain=audioCtx.createGain()
-      osc.type='sine';osc.frequency.value=freq
-      const t0=audioCtx.currentTime+idx*0.13
-      gain.gain.setValueAtTime(0.0001,t0)
-      gain.gain.exponentialRampToValueAtTime(0.07,t0+0.02)
-      gain.gain.exponentialRampToValueAtTime(0.0001,t0+0.28)
-      osc.connect(gain);gain.connect(audioCtx.destination)
-      osc.start(t0);osc.stop(t0+0.3)
-    })
-  }catch{}
+    if(audioCtx.state==='suspended')audioCtx.resume().catch(()=>{})
+    return audioCtx
+  }catch{return null}
+}
+function tone(ctx,freq,t0,dur,vol=0.055,type='sine',endFreq=null){
+  const osc=ctx.createOscillator(),gain=ctx.createGain()
+  osc.type=type;osc.frequency.setValueAtTime(freq,t0)
+  if(endFreq)osc.frequency.exponentialRampToValueAtTime(endFreq,t0+dur)
+  gain.gain.setValueAtTime(0.0001,t0)
+  gain.gain.exponentialRampToValueAtTime(vol,t0+0.014)
+  gain.gain.exponentialRampToValueAtTime(0.0001,t0+dur)
+  osc.connect(gain);gain.connect(ctx.destination)
+  osc.start(t0);osc.stop(t0+dur+0.02)
+}
+function noiseTap(ctx,t0,dur,bandFreq,q,vol){
+  const len=Math.max(1,Math.floor(ctx.sampleRate*dur))
+  const buf=ctx.createBuffer(1,len,ctx.sampleRate),arr=buf.getChannelData(0)
+  for(let i=0;i<len;i++)arr[i]=(Math.random()*2-1)*(1-i/len)
+  const src=ctx.createBufferSource();src.buffer=buf
+  const flt=ctx.createBiquadFilter();flt.type='bandpass';flt.frequency.value=bandFreq;flt.Q.value=q
+  const gain=ctx.createGain();gain.gain.setValueAtTime(vol,t0);gain.gain.exponentialRampToValueAtTime(0.0001,t0+dur)
+  src.connect(flt);flt.connect(gain);gain.connect(ctx.destination)
+  src.start(t0)
+}
+function playSfx(kind){
+  const ctx=getAudio()
+  if(!ctx)return
+  const t=ctx.currentTime
+  if(kind==='done'){
+    tone(ctx,523.25,t,0.22,0.06,'triangle')
+    tone(ctx,783.99,t+0.11,0.32,0.06,'sine')
+  }else if(kind==='blocked'){
+    tone(ctx,392.0,t,0.14,0.06,'triangle',340)
+    tone(ctx,329.63,t+0.13,0.2,0.06,'triangle',290)
+  }else if(kind==='join'){
+    tone(ctx,523.25,t,0.18,0.05,'triangle')
+    tone(ctx,659.25,t+0.09,0.2,0.05,'sine')
+    tone(ctx,783.99,t+0.18,0.3,0.055,'sine')
+  }else if(kind==='chalk'){
+    noiseTap(ctx,t,0.055,2400,2.5,0.055)
+    tone(ctx,920,t,0.04,0.018,'sine',760)
+  }else if(kind==='paper'){
+    noiseTap(ctx,t,0.07,3800,1.6,0.045)
+  }else if(kind==='door'){
+    noiseTap(ctx,t,0.14,680,1.2,0.05)
+    tone(ctx,190,t,0.12,0.03,'triangle',145)
+  }else if(kind==='cat'){
+    tone(ctx,660,t,0.09,0.04,'sine',980)
+    tone(ctx,880,t+0.08,0.11,0.03,'sine',740)
+  }else if(kind==='pop'){
+    tone(ctx,440,t,0.06,0.035,'sine',620)
+  }
 }
 function checkStatusAlerts(oldData){
+  if(!oldData?.connections||!data?.connections)return
+  const prevOpt=oldData.connections.opted_in||0,curOpt=data.connections.opted_in||0
+  const prevOc=!!oldData.connections.opencode_active,curOc=!!data.connections.opencode_active
+  if(curOpt>prevOpt||(!prevOc&&curOc))playSfx('join')
   if(!alertsToggle.checked||!oldData?.office||!data?.office)return
   for(const d of rosterList()){
     const prev=oldData.office[d.id]?.status
     const cur=data.office[d.id]?.status
     if(prev==='working'&&(cur==='blocked'||cur==='done')){
       const msg=data.office[d.id]?.events?.[0]?.text||(cur==='blocked'?'Needs your input':'Finished task')
-      playChime(cur)
+      playSfx(cur)
       if('Notification'in window&&Notification.permission==='granted'&&document.hidden){
         new Notification(`Nightshift · ${d.name} (${cur==='blocked'?'Blocked':'Done'})`,{body:msg,icon:'avatar0.png'})
       }
@@ -828,6 +886,7 @@ function setBoardTab(tab){
 $('btab-feed').onclick=()=>setBoardTab('feed')
 $('btab-raw').onclick=()=>setBoardTab('raw')
 async function openBoard(){
+  playSfx('chalk')
   setBoardTab('feed')
   $('board-status').textContent=''
   $('board-dialog').showModal()
@@ -1058,6 +1117,22 @@ const quietSpots=[[350,157],[367,158],[404,193],[103,185],[194,246],[444,224]]
 const lapSpot=[355,160]
 const stages=[[317,154],[390,175],[412,217],[147,213],[242,267],[403,225]]
 const quietNames=['Napping','Reading','Scrolling','Stretching','Checking sums','Coffee break']
+// Keep decoded sprite sheets in the page. The local server can go away
+// mid-scene, and its no-store responses cannot be fetched again offline.
+const sheets=new Map()
+function loadSheet(path){
+  if(sheets.has(path))return sheets.get(path)
+  const image=new Image()
+  sheets.set(path,image)
+  image.onerror=()=>sheets.delete(path)
+  image.src=path
+  return image
+}
+function preloadRecess(){
+  loadSheet('recess.png')
+  scenes.forEach((_,j)=>loadSheet(`antics${j}.png`))
+}
+preloadRecess()
 const resting=quietSpots.map(([x,y],j)=>{
   const node=document.createElement('button')
   node.className='walker quiet idle'
@@ -1100,10 +1175,11 @@ function syncRecess(){
   resting[0].style.top=sy/3.26+'%'
   resting.forEach((node,j)=>{
     const id=6*floor()+j
-    if(!breaks||agent(id).status!=='idle'||trips[0]?.id===id){
+    if(!breaks||agent(id).status!=='idle'){
       node.remove()
       return
     }
+    node.style.visibility=trips[0]?.id===id?'hidden':''
     node.title=`${name(id)} · ${quietNames[j]}`
     node.setAttribute('aria-label',node.title)
     node.querySelector('.tag span').textContent=tagName(id)
@@ -1122,13 +1198,16 @@ function showBreaks(){
   nextBreak=performance.now()+cooldown()
   draw()
 }
-$('obj-recess').onclick=()=>{breaks=!breaks;localStorage.nightshiftBreaks=breaks?'on':'off';showBreaks()}
+$('obj-recess').onclick=()=>{playSfx('cat');breaks=!breaks;localStorage.nightshiftBreaks=breaks?'on':'off';showBreaks()}
 function startTrip(now,requested){
   if(trips.length)return
     const j=requested??nextIdle()
     if(j===undefined)return
     const id=floor()*6+j,far=j<3
     if(agent(id).status!=='idle'&&!(sample&&requested!==undefined))return
+    const walk=loadSheet('recess.png')
+    if(!walk.complete||!walk.naturalWidth)return
+    const sheet=loadSheet(`antics${j}.png`)
     lastActor=j
     const start=resting[j].isConnected?(resting[j].classList.contains('paired')?lapSpot:quietSpots[j]):[seats[j][0],seats[j][1]+23]
     const end=stages[j],row=queue[j].shift()
@@ -1141,15 +1220,16 @@ function startTrip(now,requested){
     // Komaro's standing art spans 65 pixels, the others span 64.
     const ratio=stature(j)*(j===0?64/65:1)
     node.style.width=`${8.4*ratio}%`
-    node.innerHTML=`<span class="pose"></span><span class="tag"><i></i>${esc(tagName(id))}</span><span class="joke">${shortName(j)}: ${esc(line)}</span>`
+    node.innerHTML=`<canvas class="pose" width="96" height="96"></canvas><span class="tag"><i></i>${esc(tagName(id))}</span><span class="joke">${shortName(j)}: ${esc(line)}</span>`
     node.title=title
-    const sheet=`antics${j}.png`
-    const preload=new Image()
-    preload.src=sheet
-    node.style.setProperty('--sheet',`url(${sheet})`)
+    const ctx=node.firstChild.getContext('2d')
+    ctx.drawImage(walk,j*56,0,56,72,20,20,56,72)
+    node.style.left=`${start[0]/5.2}%`
+    node.style.top=`${start[1]/3.26}%`
+    $('world').append(node)
     node.setAttribute('aria-label',name(id)+' on recess')
     node.onclick=()=>choose(id,true)
-    trips.push({id,j,node,start,end,far,row,partner,reply,ratio,at:now,duration:Math.hypot(end[0]-start[0],end[1]-start[1])*cast[j][3]+400,sample})
+    trips.push({id,j,node,ctx,walk,sheet,start,end,far,row,partner,reply,ratio,at:now,duration:Math.hypot(end[0]-start[0],end[1]-start[1])*cast[j][3]+400,sample})
     draw()
 }
 function animate(){
@@ -1167,11 +1247,9 @@ function animate(){
     const px=start[0]+(end[0]-start[0])*progress
     const py=start[1]+(end[1]-start[1])*progress+(far||j===3?-5:6)*Math.sin(Math.PI*progress)
     const phase=Math.floor(play?(elapsed-duration)*36/hold:elapsed/135)
-    const pose=[0,1,0,2][phase%4]
+    const pose=play?[7,7,0,3][Math.floor(phase/4)%4]:[0,1,0,2][phase%4]
     const listener=resting[partner].isConnected?resting[partner]:seatNodes[partner].node
     const flip=play?(parseFloat(listener.style.left)*5.2>px?1:-1):((end[0]<start[0])!==home?-1:1)
-    if(!node.isConnected)$('world').append(node)
-    seatNodes[j].node.classList.add('wandering')
     const answering=play&&elapsed-duration>2600
     node.classList.toggle('play',play&&!answering);node.classList.toggle('selected',chosen===id)
     if(answering&&agent(6*floor()+partner).status==='idle'){
@@ -1180,10 +1258,17 @@ function animate(){
     node.style.left=`${px/5.2}%`;node.style.top=`${py/3.26}%`
     const art=node.firstChild
     art.classList.toggle('antic',play)
-    art.style.backgroundPosition=play?`${phase%12*100/11}% ${row*100/14}%`:`${j*20}% ${pose*100/7}%`
+    const full=play&&t.sheet.complete&&t.sheet.naturalWidth>0
+    const frame=full?phase%12:12+pose
+    if(frame!==t.frame){
+      t.ctx.clearRect(0,0,96,96)
+      if(full)t.ctx.drawImage(t.sheet,phase%12*96,row*96,96,96,0,0,96,96)
+      else t.ctx.drawImage(t.walk,j*56,pose*72,56,72,20,20,56,72)
+      t.frame=frame
+    }
     art.style.transform=`scaleX(${flip})`
     if(!play&&j<2&&px>=245&&px<=353){
-      const y=100+(41.5+.43*px-py)/(.562*t.ratio)
+      const y=100*(92/96)+(41.5+.43*px-py)/(.749*t.ratio)
       art.style.clipPath=`polygon(0 0,100% 0,100% ${y+flip*16}%,0 ${y-flip*16}%)`
     }else art.style.clipPath=''
     return true
@@ -1203,6 +1288,7 @@ async function sync(){
     const text=await res.text()
     if(text!==previous||!online){
       const old=data
+      if(!online)preloadRecess()
       data=JSON.parse(text);previous=text;online=true;draw()
       const rev=`${data.board_count||0}:${data.board_rev||0}`
       if($('board-dialog').open&&rev!==lastBoardCount){lastBoardCount=rev;loadBoard(true)}
