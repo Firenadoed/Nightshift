@@ -292,6 +292,7 @@ function draw(){
   $('obj-connect').style.setProperty('--state',connState)
 
   const sk=data.connections?.skills||{}
+  renderProjectSelect()
   const hasVoice=!!data.connections?.local_voice
   const vi=data.connections?.voice_install||{state:'idle',message:''}
   voice.disabled=!hasVoice
@@ -452,7 +453,7 @@ $('cm-coding').onclick=()=>switchClubMode('coding')
 // Room object actions
 $('obj-floor').onclick=()=>choose((chosen+6)%12)
 $('obj-window').onclick=$('obj-floor').onclick
-$('obj-connect').onclick=()=>$('settings').showModal()
+$('obj-connect').onclick=()=>{$('sync-action').textContent='';$('oc-action').textContent='';$('settings').showModal()}
 $('obj-club').onclick=async()=>{
   $('club-status').textContent='Loading…'
   clubMode='visual';clubFloor=floor()
@@ -474,15 +475,133 @@ $('close').onclick=()=>$('settings').close()
 $('club-close').onclick=()=>$('club-dialog').close()
 $('agent-close').onclick=()=>$('agent-dialog').close()
 $('board-close').onclick=()=>$('board-dialog').close()
+$('recap-close').onclick=()=>$('recap-dialog').close()
+$('project-close').onclick=()=>$('project-dialog').close()
 $('lightbox-close').onclick=()=>$('img-lightbox').close()
 $('prev').onclick=()=>choose(6*floor()+(chosen+5)%6,true)
 $('next').onclick=()=>choose(6*floor()+(chosen+1)%6,true)
-for(const id of ['settings','club-dialog','agent-dialog','board-dialog','img-lightbox']){
+for(const id of ['settings','club-dialog','agent-dialog','board-dialog','recap-dialog','project-dialog','img-lightbox']){
   $(id).onclick=e=>{if(e.target===$(id))$(id).close()}
 }
 
+// Project Clubs (1 folder = 1 club)
+function renderProjectSelect(){
+  const sel=$('project-select')
+  const active=data.project||'global'
+  const projects=Array.isArray(data.projects)?data.projects:[]
+  const key=active+'|'+projects.map(p=>p.path).join('|')
+  if(sel.dataset.key===key)return
+  sel.dataset.key=key
+  sel.replaceChildren()
+  const addOpt=(val,label)=>{const o=document.createElement('option');o.value=val;o.textContent=label;sel.append(o)}
+  addOpt('global','Global club')
+  for(const p of projects)addOpt(p.path,p.name||p.path)
+  addOpt('__manage__','+ Manage project folders…')
+  sel.value=[...sel.options].some(o=>o.value===active)?active:'global'
+}
+function renderProjectList(){
+  const box=$('proj-list')
+  box.replaceChildren()
+  const projects=Array.isArray(data.projects)?data.projects:[]
+  if(!projects.length){
+    box.innerHTML='<div class="meta">No project folders linked yet.</div>'
+    return
+  }
+  for(const p of projects){
+    const row=document.createElement('div')
+    row.className='proj-item'
+    row.innerHTML=`<div><b>${esc(p.name)}</b><small>${esc(p.path)}</small></div><button type="button" class="btn-ghost btn-danger">Remove</button>`
+    row.querySelector('button').onclick=async()=>{
+      const r=await fetch('/api/projects/remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:p.path})})
+      const j=await r.json().catch(()=>({}))
+      if(r.ok&&j.ok){data.project=j.active;data.projects=j.projects;renderProjectSelect();renderProjectList();$('proj-status').textContent='Removed from list (files kept on disk).'}
+    }
+    box.append(row)
+  }
+}
+$('project-select').onchange=async()=>{
+  const val=$('project-select').value
+  if(val==='__manage__'){
+    $('project-select').value=data.project||'global'
+    $('proj-status').textContent=''
+    renderProjectList()
+    $('project-dialog').showModal()
+    return
+  }
+  const r=await fetch('/api/projects/select',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:val})})
+  const j=await r.json().catch(()=>({}))
+  if(r.ok&&j.ok){
+    data.project=j.active;data.projects=j.projects
+    renderProjectSelect()
+    if($('board-dialog').open)loadBoard(false)
+  }
+}
+$('proj-browse').onclick=async()=>{
+  const b=$('proj-browse');b.disabled=true
+  try{
+    const r=await fetch('/api/projects/browse',{method:'POST'})
+    const j=await r.json().catch(()=>({}))
+    if(j.ok&&j.path)$('proj-path').value=j.path
+  }finally{b.disabled=false}
+}
+$('proj-add').onclick=async()=>{
+  const b=$('proj-add');b.disabled=true;$('proj-status').textContent='Setting up project club…'
+  try{
+    const r=await fetch('/api/projects/add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:$('proj-path').value,name:$('proj-name').value,gitignore:$('proj-gitignore').checked})})
+    const j=await r.json().catch(()=>({}))
+    if(!r.ok||!j.ok)throw Error(j.error||`HTTP ${r.status}`)
+    data.project=j.active;data.projects=j.projects
+    $('proj-path').value='';$('proj-name').value=''
+    renderProjectSelect();renderProjectList()
+    $('proj-status').textContent='Project club ready & workspace /nightshift synced!'
+  }catch(e){$('proj-status').textContent=`Failed: ${e.message}`}
+  b.disabled=false
+}
+
+// Blocked / Done desktop notifications + optional soft Web Audio chime
+const alertsToggle=$('opt-alerts'),chimeToggle=$('opt-chime')
+alertsToggle.checked=localStorage.nightshiftAlerts!=='off'
+chimeToggle.checked=localStorage.nightshiftChime!=='off'
+alertsToggle.onchange=()=>{
+  localStorage.nightshiftAlerts=alertsToggle.checked?'on':'off'
+  if(alertsToggle.checked&&'Notification'in window&&Notification.permission==='default')Notification.requestPermission().catch(()=>{})
+}
+chimeToggle.onchange=()=>{localStorage.nightshiftChime=chimeToggle.checked?'on':'off'}
+let audioCtx=null
+function playChime(kind){
+  if(!chimeToggle.checked)return
+  try{
+    audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)()
+    const notes=kind==='blocked'?[523.25,440]:[523.25,659.25]
+    notes.forEach((freq,idx)=>{
+      const osc=audioCtx.createOscillator(),gain=audioCtx.createGain()
+      osc.type='sine';osc.frequency.value=freq
+      const t0=audioCtx.currentTime+idx*0.13
+      gain.gain.setValueAtTime(0.0001,t0)
+      gain.gain.exponentialRampToValueAtTime(0.07,t0+0.02)
+      gain.gain.exponentialRampToValueAtTime(0.0001,t0+0.28)
+      osc.connect(gain);gain.connect(audioCtx.destination)
+      osc.start(t0);osc.stop(t0+0.3)
+    })
+  }catch{}
+}
+function checkStatusAlerts(oldData){
+  if(!alertsToggle.checked||!oldData?.office||!data?.office)return
+  for(const d of rosterList()){
+    const prev=oldData.office[d.id]?.status
+    const cur=data.office[d.id]?.status
+    if(prev==='working'&&(cur==='blocked'||cur==='done')){
+      const msg=data.office[d.id]?.events?.[0]?.text||(cur==='blocked'?'Needs your input':'Finished task')
+      playChime(cur)
+      if('Notification'in window&&Notification.permission==='granted'&&document.hidden){
+        new Notification(`Nightshift · ${d.name} (${cur==='blocked'?'Blocked':'Done'})`,{body:msg,icon:'avatar0.png'})
+      }
+    }
+  }
+}
+
 // Club Message Board (progress.md)
-let boardPosts=[],boardThreads=[],activeThread='General',selectedThread='General',boardFilter='all',boardTab='feed',lastBoardCount=-1
+let boardPosts=[],boardThreads=[],activeThread='General',selectedThread='General',boardFilter='all',boardQuery='',boardTab='feed',lastBoardCount=-1
 const openPosts=new Set()
 let threadPrefs=(()=>{try{return JSON.parse(localStorage.nightshiftThreadPrefs||'{}')}catch{return {}}})()
 function saveThreadPrefs(){localStorage.nightshiftThreadPrefs=JSON.stringify(threadPrefs)}
@@ -575,7 +694,7 @@ function renderBoard(){
 
   const feed=$('board-feed')
   feed.replaceChildren()
-  if(selectedThread==='General'){
+  if(selectedThread==='General'&&!boardQuery){
     const minis=boardThreads.filter(t=>isMiniThread(t))
     if(minis.length){
       const box=document.createElement('div')
@@ -592,7 +711,12 @@ function renderBoard(){
       feed.append(box)
     }
   }
-  const list=boardFilter==='all'?inThread:inThread.filter(p=>p.agent===boardFilter)
+  const q=boardQuery.trim().toLowerCase()
+  const baseList=q?(selectedThread==='__all__'?boardPosts:inThread).filter(p=>{
+    const hay=[p.role,p.agent,p.thread,p.body,...(p.details||[])].join(' ').toLowerCase()
+    return hay.includes(q)
+  }):inThread
+  const list=boardFilter==='all'?baseList:baseList.filter(p=>p.agent===boardFilter)
   if(!list.length){
     feed.innerHTML='<div class="post-empty">No progress comments in this thread yet. Post a note below or run <b>/nightshift &lt;project&gt;</b> — everything is saved to <code>progress.md</code>.</div>'
     return
@@ -793,11 +917,54 @@ $('copy-thread-md').onclick=async()=>{
   try{
     await navigator.clipboard.writeText(md)
     btn.textContent='Copied!'
-    setTimeout(()=>{btn.textContent='Copy thread'},1600)
+    setTimeout(()=>{btn.textContent='Copy'},1600)
   }catch{
     setBoardTab('raw')
     $('board-status').textContent='Select and copy from the box above.'
   }
+}
+$('board-search').oninput=e=>{boardQuery=e.target.value;renderBoard()}
+$('recap-thread').onclick=()=>{
+  const inThread=selectedThread==='__all__'?boardPosts:boardPosts.filter(p=>(p.thread||'General')===selectedThread)
+  const todayKey=d=>{const x=new Date(d);return `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`}
+  const today=todayKey(Date.now())
+  const todayPosts=inThread.filter(p=>todayKey(p.time)===today&&!isCheckInPost(p))
+  const src=todayPosts.length?todayPosts:inThread.filter(p=>!isCheckInPost(p)).slice(0,15)
+  const pinned=inThread.filter(p=>p.pinned)
+  const files=new Set(),cmds=new Set()
+  for(const p of src){
+    for(const d of (p.details||[])){
+      if(d.startsWith('FILE: '))files.add(d.slice(6))
+      else if(d.startsWith('CMD: '))cmds.add(d.slice(5))
+    }
+  }
+  const label=selectedThread==='__all__'?'All Threads':`#${selectedThread}`
+  const dateStr=new Date().toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})
+  const lines=[`# ${label} — Daily Recap (${dateStr})`,'']
+  if(pinned.length){
+    lines.push('## Pinned Highlights')
+    for(const p of pinned)lines.push(`- **${p.role}:** ${p.body}`)
+    lines.push('')
+  }
+  lines.push(todayPosts.length?'## Updates Today':'## Recent Updates')
+  if(!src.length)lines.push('- No completed updates yet.')
+  for(const p of [...src].reverse())lines.push(`- **${p.role}** (${formatShortTime(p.time)}): ${p.body}`)
+  if(files.size){
+    lines.push('','## Files Touched')
+    for(const f of files)lines.push(`- \`${f}\``)
+  }
+  if(cmds.size){
+    lines.push('','## Commands Run')
+    for(const c of cmds)lines.push(`- \`${c}\``)
+  }
+  $('recap-title').textContent=`Daily Recap · ${label}`
+  $('recap-text').value=lines.join('\n')
+  $('recap-status').textContent=''
+  $('recap-dialog').showModal()
+}
+$('recap-copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText($('recap-text').value);$('recap-status').textContent='Copied recap to clipboard!'}
+  catch{$('recap-status').textContent='Select and copy from the box above.'}
 }
 $('board-form').onsubmit=async e=>{
   e.preventDefault()
@@ -887,44 +1054,19 @@ document.onkeydown=e=>{
 // Recess is cosmetic: it never writes to the server or the signal history.
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 let breaks=localStorage.nightshiftBreaks!=='off'&&!reduced.matches
-const quietSpots=[[351,163],[369,158],[420,205],[111,188],[194,246],[451,222]]
+const quietSpots=[[350,157],[367,158],[404,193],[103,185],[194,246],[444,224]]
+const lapSpot=[355,160]
 const stages=[[317,154],[390,175],[412,217],[147,213],[242,267],[403,225]]
 const quietNames=['Napping','Reading','Scrolling','Stretching','Checking sums','Coffee break']
 const resting=quietSpots.map(([x,y],j)=>{
   const node=document.createElement('button')
   node.className='walker quiet idle'
+  node.dataset.member=j
   node.style.cssText=`left:${x/5.2}%;top:${y/3.26}%;width:${8.4*stature(j)}%;--column:${20*j}%;--delay:${-j*.83}s;--tempo:${4.8+j*.26}s`
   node.innerHTML='<span class="pose"></span><span class="tag"><i></i><span></span></span>'
   node.onclick=()=>choose(floor()*6+j,true)
   return node
 })
-const scenes=[
-  [
-    ['Half an anpan','…Half an anpan?',1,'You keep the bigger half.'],
-    ['The answer is 42','…It’s 42.',1,'I’m still writing the question.'],
-    ['Dropped forms','…Dropped the forms.',3,'I’ve got the other end!']
-  ],[
-    ['Quiet afternoon','“A quiet afternoon…”',2,'Want me to fix that?'],
-    ['Rhyming minutes','Who edited my minutes?',2,'Now they rhyme!'],
-    ['Algebra help','Why are there letters in math?',0,'…Move x to the left.']
-  ],[
-    ['New poster','New poster. Mostly me.',4,'And who paid for it?'],
-    ['Live stream','Smile! We’re live!',1,'We’re in a meeting!'],
-    ['Auto roll call','I automated roll call.',4,'It marked you late.']
-  ],[
-    ['Both shifts','I’ll take both shifts!',1,'You already took three.'],
-    ['Warm-up lap','Warm-up lap, everyone!',5,'I’ll time you. From here.'],
-    ['Proofreading','Ume, are you free…?',1,'To proofread? Of course.']
-  ],[
-    ['Tiny question','Tan. One tiny question.',2,'I can explain the drone.'],
-    ['Lunch covered','Your lunch is covered.',0,'…Thank you.'],
-    ['No receipt','No receipt, no refund.',2,'What about a selfie?']
-  ],[
-    ['Five more minutes','Five more minutes…',3,'That was the whole meeting.'],
-    ['Promised seedling','I promised you a seedling.',0,'…You remembered.'],
-    ['Clubroom beetle','That’s a beetle, Tan.',2,'Then why is it in my code?']
-  ]
-]
 function refill(rows,last){
   const order=rows.map((_,i)=>i)
   for(let i=order.length-1;i>0;i--){
@@ -936,14 +1078,26 @@ function refill(rows,last){
 }
 const queue=scenes.map(rows=>refill(rows))
 const cooldown=()=>45000+Math.random()*45000
-let trips=[],nextBreak=performance.now()+cooldown(),cursor=0
-const shuffle=[2,4,1,0,3,5]
+let trips=[],nextBreak=performance.now()+cooldown(),rotation=[],lastActor
+function nextIdle(){
+  const available=j=>agent(6*floor()+j).status==='idle'
+  if(!rotation.some(available))rotation=refill(scenes,lastActor).filter(available)
+  const index=rotation.findIndex(available)
+  if(index<0)return
+  return rotation.splice(index,1)[0]
+}
 function syncRecess(){
   const trip=trips[0]
   if(trip&&(Math.floor(trip.id/6)!==floor()||trip.sample!==sample||
       (!sample&&agent(trip.id).status!=='idle'))){
     stopTrip(trip);trips=[]
   }
+  const paired=agent(6*floor()).status==='idle'&&agent(6*floor()+1).status==='idle'&&
+    !trips.some(t=>t.j<2)
+  resting[0].classList.toggle('paired',paired)
+  const [sx,sy]=paired?lapSpot:quietSpots[0]
+  resting[0].style.left=sx/5.2+'%'
+  resting[0].style.top=sy/3.26+'%'
   resting.forEach((node,j)=>{
     const id=6*floor()+j
     if(!breaks||agent(id).status!=='idle'||trips[0]?.id===id){
@@ -970,10 +1124,13 @@ function showBreaks(){
 }
 $('obj-recess').onclick=()=>{breaks=!breaks;localStorage.nightshiftBreaks=breaks?'on':'off';showBreaks()}
 function startTrip(now,requested){
-  for(let tries=0;tries<6;tries++){
-    const j=requested??shuffle[cursor++%6],id=floor()*6+j,far=j<3
-    if(agent(id).status!=='idle'&&!(sample&&requested!==undefined))continue
-    const start=resting[j].isConnected?quietSpots[j]:[seats[j][0],seats[j][1]+23]
+  if(trips.length)return
+    const j=requested??nextIdle()
+    if(j===undefined)return
+    const id=floor()*6+j,far=j<3
+    if(agent(id).status!=='idle'&&!(sample&&requested!==undefined))return
+    lastActor=j
+    const start=resting[j].isConnected?(resting[j].classList.contains('paired')?lapSpot:quietSpots[j]):[seats[j][0],seats[j][1]+23]
     const end=stages[j],row=queue[j].shift()
     if(!queue[j].length)queue[j]=refill(scenes[j],row)
     const [title,line,partner,answer]=scenes[j][row]
@@ -986,17 +1143,19 @@ function startTrip(now,requested){
     node.style.width=`${8.4*ratio}%`
     node.innerHTML=`<span class="pose"></span><span class="tag"><i></i>${esc(tagName(id))}</span><span class="joke">${shortName(j)}: ${esc(line)}</span>`
     node.title=title
-    node.style.setProperty('--sheet',`url(antics${j}.png)`)
+    const sheet=`antics${j}.png`
+    const preload=new Image()
+    preload.src=sheet
+    node.style.setProperty('--sheet',`url(${sheet})`)
     node.setAttribute('aria-label',name(id)+' on recess')
     node.onclick=()=>choose(id,true)
     trips.push({id,j,node,start,end,far,row,partner,reply,ratio,at:now,duration:Math.hypot(end[0]-start[0],end[1]-start[1])*cast[j][3]+400,sample})
     draw()
-    return
-  }
 }
 function animate(){
   if((!breaks&&!trips.length)||document.hidden)return
   const now=performance.now()
+  const hadTrip=trips.length>0
   trips=trips.filter(t=>{
     const {id,j,node,start,end,far,row,duration,partner,reply}=t
     const elapsed=now-t.at,hold=5400
@@ -1015,8 +1174,9 @@ function animate(){
     seatNodes[j].node.classList.add('wandering')
     const answering=play&&elapsed-duration>2600
     node.classList.toggle('play',play&&!answering);node.classList.toggle('selected',chosen===id)
-    if(answering&&reply.parentNode!==listener)listener.append(reply)
-    if(!answering)reply.remove()
+    if(answering&&agent(6*floor()+partner).status==='idle'){
+      if(reply.parentNode!==listener)listener.append(reply)
+    }else reply.remove()
     node.style.left=`${px/5.2}%`;node.style.top=`${py/3.26}%`
     const art=node.firstChild
     art.classList.toggle('antic',play)
@@ -1028,13 +1188,13 @@ function animate(){
     }else art.style.clipPath=''
     return true
   })
-  if(!trips.length&&breaks&&resting.some((node,j)=>!node.isConnected&&agent(6*floor()+j).status==='idle'))draw()
+  if(hadTrip&&!trips.length)draw()
   if(breaks&&now>=nextBreak&&!trips.length&&!document.querySelector('dialog[open]')){
     nextBreak=now+cooldown()
     startTrip(now)
   }
 }
-draw();showBreaks();setInterval(animate,50)
+showBreaks();setInterval(animate,50)
 let previous=''
 async function sync(){
   try{
@@ -1047,6 +1207,7 @@ async function sync(){
       const rev=`${data.board_count||0}:${data.board_rev||0}`
       if($('board-dialog').open&&rev!==lastBoardCount){lastBoardCount=rev;loadBoard(true)}
       if(!$('chat-drawer').hidden&&(data.chat_rev||0)!==lastChatRev){lastChatRev=data.chat_rev||0;loadChat()}
+      checkStatusAlerts(old)
       if(typeof announce==='function')announce(old)
     }
   }catch{if(online){online=false;draw()}}

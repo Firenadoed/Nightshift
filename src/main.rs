@@ -11,6 +11,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tiny_http::{Header, Method, Request, Response, Server};
+mod tray;
 mod voice;
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
@@ -555,8 +556,11 @@ impl AppState {
         let ag_skill = antigravity_skill_path();
         let oc_cmd = opencode_command_path();
         let api_active = self.api_last_seen > 0 && now().saturating_sub(self.api_last_seen) < 300_000;
+        let active_proj = active_project_path().map(|p| p.to_string_lossy().to_string());
         json!({
             "club_mode": self.club_mode,
+            "project": active_proj.unwrap_or_else(|| "global".to_string()),
+            "projects": load_projects().projects,
             "office": self.office,
             "roster": self.roster.iter().map(DeskSpec::to_json).collect::<Vec<_>>(),
             "board_count": self.board.len(),
@@ -648,8 +652,86 @@ fn nightshift_dir() -> PathBuf {
         .join("Nightshift")
 }
 
+static ACTIVE_PROJECT: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+#[derive(Clone)]
+struct ProjectList {
+    active: String,
+    projects: Vec<Value>,
+}
+
+fn active_project_path() -> Option<PathBuf> {
+    ACTIVE_PROJECT.lock().unwrap().clone()
+}
+
+fn projects_json_path() -> PathBuf {
+    nightshift_dir().join("projects.json")
+}
+
+fn load_projects() -> ProjectList {
+    let Ok(raw) = fs::read_to_string(projects_json_path()) else {
+        return ProjectList {
+            active: "global".to_string(),
+            projects: Vec::new(),
+        };
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return ProjectList {
+            active: "global".to_string(),
+            projects: Vec::new(),
+        };
+    };
+    let active = val["active"].as_str().unwrap_or("global").to_string();
+    let projects = val["projects"].as_array().cloned().unwrap_or_default();
+    ProjectList { active, projects }
+}
+
+fn save_projects(list: &ProjectList) {
+    let path = projects_json_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let body = json!({
+        "active": list.active,
+        "projects": list.projects,
+    });
+    let _ = fs::write(&path, body.to_string());
+}
+
+fn active_data_dir() -> PathBuf {
+    if let Some(proj) = active_project_path() {
+        return proj.join(".nightshift");
+    }
+    nightshift_dir()
+}
+
+fn reload_active_club(state: &State) {
+    let mode = load_club_mode();
+    let md = load_or_create_club_md(&mode);
+    let roster = parse_club_md(&md, &mode);
+    let board = load_progress_board();
+    let mut threads = vec!["General".to_string()];
+    for p in &board {
+        if !threads.contains(&p.thread) {
+            threads.push(p.thread.clone());
+        }
+    }
+    let active_thread = board
+        .first()
+        .map(|p| p.thread.clone())
+        .unwrap_or_else(|| "General".to_string());
+    let mut s = state.lock().unwrap();
+    s.club_mode = mode;
+    s.apply_roster(roster);
+    s.next_post_id = board.iter().map(|p| p.id).max().unwrap_or(0) + 1;
+    s.board = board;
+    s.threads = threads;
+    s.active_thread = active_thread;
+    s.board_rev += 1;
+}
+
 fn club_mode_path() -> PathBuf {
-    nightshift_dir().join("mode.txt")
+    active_data_dir().join("mode.txt")
 }
 
 fn sessions_path() -> PathBuf {
@@ -723,7 +805,7 @@ fn club_path_for(mode: &str) -> PathBuf {
             .unwrap_or(&base)
             .join("club-coding.md");
     }
-    nightshift_dir().join(format!("club-{mode}.md"))
+    active_data_dir().join(format!("club-{mode}.md"))
 }
 
 fn load_or_create_club_md(mode: &str) -> String {
@@ -756,10 +838,7 @@ fn progress_path() -> PathBuf {
     if let Some(p) = env::var_os("NIGHTSHIFT_PROGRESS") {
         return PathBuf::from(p);
     }
-    env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(xdg_config_dir)
-        .join("Nightshift/progress.md")
+    active_data_dir().join("progress.md")
 }
 
 fn media_dir() -> PathBuf {
@@ -769,7 +848,7 @@ fn media_dir() -> PathBuf {
             return parent.join("media");
         }
     }
-    nightshift_dir().join("media")
+    active_data_dir().join("media")
 }
 
 fn is_image_ext(path: &std::path::Path) -> bool {
@@ -896,15 +975,6 @@ fn ensure_progress_md() {
             &path,
             "# Nightshift Club Progress Log\n\nLive record of work and comments posted by club members.\n",
         );
-    }
-}
-
-fn append_progress_md(post: &BoardPost) {
-    ensure_progress_md();
-    let path = progress_path();
-    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
-        use std::io::Write;
-        let _ = f.write_all(render_post_md(post).as_bytes());
     }
 }
 
@@ -1143,8 +1213,15 @@ fn sync_skills(md: &str) -> Value {
     };
     let ag_res = write_one(&ag_path, md);
     let oc_res = write_one(&oc_path, md);
+    let mut proj_synced = false;
+    if let Some(proj) = active_project_path() {
+        let _ = write_one(&proj.join(".agents/skills/nightshift/SKILL.md"), md);
+        let _ = write_one(&proj.join(".opencode/commands/nightshift.md"), md);
+        proj_synced = true;
+    }
     json!({
         "ok": ag_res.is_ok() && oc_res.is_ok(),
+        "project_synced": proj_synced,
         "antigravity": {
             "ok": ag_res.is_ok(),
             "path": ag_path.to_string_lossy(),
@@ -2313,6 +2390,147 @@ fn respond(mut r: Request, state: &State, port: u16) {
         return;
     }
 
+    if path == "/api/projects" && r.method() == &Method::Get {
+        let list = load_projects();
+        respond_json(r, 200, json!({"active": list.active, "projects": list.projects}));
+        return;
+    }
+
+    if path == "/api/projects/browse" && r.method() == &Method::Post {
+        let mut cmd = Command::new("powershell");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Choose a project folder for this Nightshift Club'; if ($d.ShowDialog() -eq 'OK') { Write-Output $d.SelectedPath }";
+        let out = cmd
+            .args(["-NoProfile", "-STA", "-Command", script])
+            .output();
+        match out {
+            Ok(o) => {
+                let p = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                respond_json(r, 200, json!({"ok": !p.is_empty(), "path": p}));
+            }
+            Err(e) => respond_json(r, 500, json!({"ok": false, "error": e.to_string()})),
+        }
+        return;
+    }
+
+    if path == "/api/projects/add" && r.method() == &Method::Post {
+        let data = match read_json_body(&mut r, 8192) {
+            Ok(v) => v,
+            Err(code) => {
+                let _ = r.respond(Response::empty(code));
+                return;
+            }
+        };
+        let raw_path = data["path"].as_str().unwrap_or("").trim().trim_matches('"');
+        let dir = PathBuf::from(raw_path);
+        if raw_path.is_empty() || !dir.is_dir() {
+            respond_json(r, 400, json!({"ok": false, "error": "Folder does not exist."}));
+            return;
+        }
+        let canonical = dir.to_string_lossy().to_string();
+        let name = data["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(40).collect::<String>())
+            .unwrap_or_else(|| {
+                dir.file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "Project".to_string())
+            });
+        let _ = fs::create_dir_all(dir.join(".nightshift"));
+        if data["gitignore"].as_bool().unwrap_or(false) {
+            let gi = dir.join(".gitignore");
+            let existing = fs::read_to_string(&gi).unwrap_or_default();
+            if !existing.lines().any(|l| l.trim() == ".nightshift/" || l.trim() == "/.nightshift/") {
+                let mut next = existing;
+                if !next.is_empty() && !next.ends_with('\n') {
+                    next.push('\n');
+                }
+                next.push_str(".nightshift/\n");
+                let _ = fs::write(&gi, next);
+            }
+        }
+        let mut list = load_projects();
+        if !list
+            .projects
+            .iter()
+            .any(|p| p["path"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(&canonical)))
+        {
+            list.projects.push(json!({"name": name, "path": canonical}));
+        }
+        list.active = canonical.clone();
+        save_projects(&list);
+        *ACTIVE_PROJECT.lock().unwrap() = Some(dir);
+        reload_active_club(state);
+        let mode = state.lock().unwrap().club_mode.clone();
+        let md = load_or_create_club_md(&mode);
+        let synced = sync_skills(&md);
+        respond_json(
+            r,
+            200,
+            json!({"ok": true, "active": list.active, "projects": list.projects, "synced": synced}),
+        );
+        return;
+    }
+
+    if path == "/api/projects/select" && r.method() == &Method::Post {
+        let data = match read_json_body(&mut r, 4096) {
+            Ok(v) => v,
+            Err(code) => {
+                let _ = r.respond(Response::empty(code));
+                return;
+            }
+        };
+        let target = data["path"].as_str().unwrap_or("global").trim();
+        let mut list = load_projects();
+        if target.eq_ignore_ascii_case("global") || target.is_empty() {
+            list.active = "global".to_string();
+            *ACTIVE_PROJECT.lock().unwrap() = None;
+        } else {
+            let dir = PathBuf::from(target);
+            if !dir.is_dir() {
+                respond_json(r, 400, json!({"ok": false, "error": "Project folder not found."}));
+                return;
+            }
+            list.active = target.to_string();
+            *ACTIVE_PROJECT.lock().unwrap() = Some(dir);
+        }
+        save_projects(&list);
+        reload_active_club(state);
+        let mode = state.lock().unwrap().club_mode.clone();
+        let md = load_or_create_club_md(&mode);
+        let _ = sync_skills(&md);
+        respond_json(r, 200, json!({"ok": true, "active": list.active, "projects": list.projects}));
+        return;
+    }
+
+    if path == "/api/projects/remove" && r.method() == &Method::Post {
+        let data = match read_json_body(&mut r, 4096) {
+            Ok(v) => v,
+            Err(code) => {
+                let _ = r.respond(Response::empty(code));
+                return;
+            }
+        };
+        let target = data["path"].as_str().unwrap_or("").trim();
+        let mut list = load_projects();
+        list.projects
+            .retain(|p| !p["path"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(target)));
+        if list.active.eq_ignore_ascii_case(target) {
+            list.active = "global".to_string();
+            *ACTIVE_PROJECT.lock().unwrap() = None;
+            reload_active_club(state);
+        }
+        save_projects(&list);
+        respond_json(r, 200, json!({"ok": true, "active": list.active, "projects": list.projects}));
+        return;
+    }
+
     if path == "/api/mode" && r.method() == &Method::Post {
         let data = match read_json_body(&mut r, 4096) {
             Ok(v) => v,
@@ -2555,87 +2773,6 @@ fn server_ready(port: u16) -> bool {
     false
 }
 
-fn app_window_exists() -> bool {
-    if cfg!(not(windows)) {
-        return false;
-    }
-    #[cfg(windows)]
-    {
-        use std::ffi::c_void;
-        type HWND = *mut c_void;
-        type WNDENUMPROC = unsafe extern "system" fn(HWND, isize) -> i32;
-        #[link(name = "user32")]
-        unsafe extern "system" {
-            fn EnumWindows(cb: WNDENUMPROC, lparam: isize) -> i32;
-            fn IsWindowVisible(hwnd: HWND) -> i32;
-            fn GetWindowTextLengthW(hwnd: HWND) -> i32;
-            fn GetWindowTextW(hwnd: HWND, buf: *mut u16, max: i32) -> i32;
-            fn GetClassNameW(hwnd: HWND, buf: *mut u16, max: i32) -> i32;
-        }
-        unsafe extern "system" fn check(hwnd: HWND, lparam: isize) -> i32 {
-            unsafe {
-                if IsWindowVisible(hwnd) == 0 {
-                    return 1;
-                }
-                let len = GetWindowTextLengthW(hwnd);
-                if len <= 0 {
-                    return 1;
-                }
-                let mut buf = vec![0u16; (len + 1) as usize];
-                if GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) <= 0 {
-                    return 1;
-                }
-                let title = String::from_utf16_lossy(&buf[..len as usize]);
-                let mut cls = [0u16; 64];
-                let clen = GetClassNameW(hwnd, cls.as_mut_ptr(), cls.len() as i32);
-                let class = if clen > 0 {
-                    String::from_utf16_lossy(&cls[..clen as usize])
-                } else {
-                    String::new()
-                };
-                if class == "Chrome_WidgetWin_1" && title.contains("Nightshift") {
-                    *(lparam as *mut bool) = true;
-                    return 0;
-                }
-                1
-            }
-        }
-        let mut found = false;
-        unsafe { EnumWindows(check, &mut found as *mut bool as isize) };
-        return found;
-    }
-    #[allow(unreachable_code)]
-    false
-}
-
-fn wait_for_window_close(child: Option<&mut Child>) {
-    let mut child = child;
-    let mut seen = false;
-    let mut missing = 0;
-    let mut waited = 0;
-    loop {
-        thread::sleep(Duration::from_millis(500));
-        let child_done = child
-            .as_deref_mut()
-            .is_some_and(|c| matches!(c.try_wait(), Ok(Some(_))));
-        if app_window_exists() {
-            seen = true;
-            missing = 0;
-            waited = 0;
-        } else if seen {
-            missing += 1;
-            if missing >= 3 {
-                break;
-            }
-        } else if child_done {
-            waited += 1;
-            if waited >= 20 {
-                break;
-            }
-        }
-    }
-}
-
 fn open_app_window(url: &str) -> Option<Child> {
     let exe = find_app_browser()?;
     let profile = env::var_os("LOCALAPPDATA")
@@ -2653,6 +2790,12 @@ fn open_app_window(url: &str) -> Option<Child> {
         ])
         .spawn()
         .ok()
+}
+
+fn open_window_for_tray(url: &str) {
+    if open_app_window(url).is_none() {
+        let _ = Command::new("explorer.exe").arg(url).spawn();
+    }
 }
 
 fn main() {
@@ -2692,6 +2835,15 @@ fn main() {
         }
     };
     let server = Arc::new(server);
+    if env::var_os("NIGHTSHIFT_CLUB").is_none() {
+        let list = load_projects();
+        if list.active != "global" {
+            let p = PathBuf::from(&list.active);
+            if p.is_dir() {
+                *ACTIVE_PROJECT.lock().unwrap() = Some(p);
+            }
+        }
+    }
     let club_mode = load_club_mode();
     let club_md = load_or_create_club_md(&club_mode);
     let roster = parse_club_md(&club_md, &club_mode);
@@ -2714,11 +2866,9 @@ fn main() {
         }
     } else {
         server_ready(port);
-        if let Some(mut child) = open_app_window(&url) {
-            wait_for_window_close(Some(&mut child));
-        } else {
-            let _ = Command::new("explorer.exe").arg(&url).spawn();
-            wait_for_window_close(None);
-        }
+        open_window_for_tray(&url);
+        // Keep running quietly in the Windows system tray when the window is closed.
+        // Right-click the tray icon -> Quit Nightshift to exit completely.
+        tray::run_tray(url, open_window_for_tray);
     }
 }

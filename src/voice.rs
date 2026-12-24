@@ -40,7 +40,16 @@ const VOICES: [(&str, [&str; 3]); 6] = [
 ];
 
 pub fn generate(input: &Value) -> Option<String> {
-    let _guard = WORKER.try_lock().ok()?;
+    let wait_start = Instant::now();
+    let _guard = loop {
+        if let Ok(g) = WORKER.try_lock() {
+            break g;
+        }
+        if wait_start.elapsed() > Duration::from_secs(3) {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
     let dir = folder()?;
     let (persona, starts) = VOICES.get(input["seat"].as_u64()? as usize)?;
     let goal = input["goal"].as_str()?.trim();

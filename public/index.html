@@ -12,7 +12,7 @@
       <button class="hotspot" id="obj-recess" aria-label="Toggle Recess"><span class="obj-tag" id="recess-tag">Recess on</span></button>
     </div>
   </div>
-  <div class="hud left"><button id="obj-connect" class="hud-link connection" type="button" title="Connections"><i></i><span id="signal"></span></button><span class="sep">·</span><div class="switch mode-switch" role="group" aria-label="Club mode"><button id="mode-research" class="on" type="button">Research</button><button id="mode-coding" type="button">Coding</button></div><span class="sep">·</span><span id="count"></span><span class="sep">·</span><button id="hud-board" class="hud-link" type="button">Board <b id="board-count">0</b></button><span class="sep" id="chat-sep">·</span><button id="hud-chat" class="hud-link" type="button">Chat</button></div>
+  <div class="hud left"><button id="obj-connect" class="hud-link connection" type="button" title="Connections"><i></i><span id="signal"></span></button><span class="sep">·</span><select id="project-select" class="project-select" aria-label="Project club"><option value="global">Global</option></select><span class="sep">·</span><div class="switch mode-switch" role="group" aria-label="Club mode"><button id="mode-research" class="on" type="button">Research</button><button id="mode-coding" type="button">Coding</button></div><span class="sep">·</span><span id="count"></span><span class="sep">·</span><button id="hud-board" class="hud-link" type="button">Board <b id="board-count">0</b></button><span class="sep" id="chat-sep">·</span><button id="hud-chat" class="hud-link" type="button">Chat</button></div>
   <div class="hud right"><button id="hints" aria-pressed="false" title="Show room object labels">?</button><div class="nav"><button id="minus" aria-label="Zoom out">−</button><button id="reset" title="Reset zoom">100%</button><button id="plus" aria-label="Zoom in">+</button></div></div>
   <aside id="chat-drawer" class="chat-drawer" hidden>
     <div class="chat-head"><div><b>Live Chat</b><span id="chat-thread" class="meta"></span></div><button id="chat-close" aria-label="Close">×</button></div>
@@ -54,6 +54,8 @@
       <label class="voice-toggle"><input type="checkbox" id="work-talk"> <span>Say what I’m working on (live speech bubbles above desks)</span></label>
       <label class="voice-toggle"><input type="checkbox" id="local-voice"> <span>Use local SmolLM2 AI for character speech &amp; board phrasing (0 cloud tokens)</span></label>
       <label class="voice-toggle"><input type="checkbox" id="show-chat"> <span>Enable read-only Live Chat drawer (kept in memory only)</span></label>
+      <label class="voice-toggle"><input type="checkbox" id="opt-alerts"> <span>Desktop alert when a member finishes (Done) or needs input (Blocked)</span></label>
+      <label class="voice-toggle"><input type="checkbox" id="opt-chime"> <span>Play a soft chime sound on Blocked / Done alerts</span></label>
       <div class="conn-btns"><button id="voice-install" class="btn-primary" type="button" hidden>Download offline voices (~122 MB)</button><button id="voice-test" class="btn-ghost" type="button">Try sample dialogue</button></div>
       <p id="voice-result" class="voice-preview" aria-live="polite"></p>
     </div>
@@ -87,7 +89,8 @@
     <div id="thread-list" class="thread-list"></div>
   </div>
   <div class="feed-col">
-    <div class="thread-head"><b id="thread-title"># General</b><div class="thread-head-actions"><button id="set-active-thread" class="btn-ghost" type="button" hidden>Use this thread</button><span id="active-thread-badge" class="active-pill"><i></i>Active</span><button id="copy-thread-md" class="btn-ghost" type="button">Copy</button><button id="rename-thread" class="btn-ghost" type="button" hidden>Rename</button><button id="delete-thread" class="btn-ghost btn-danger" type="button" hidden>Delete</button></div></div>
+    <div class="thread-head"><b id="thread-title"># General</b><div class="thread-head-actions"><button id="set-active-thread" class="btn-ghost" type="button" hidden>Use this thread</button><span id="active-thread-badge" class="active-pill"><i></i>Active</span><button id="recap-thread" class="btn-ghost" type="button">Recap</button><button id="copy-thread-md" class="btn-ghost" type="button">Copy</button><button id="rename-thread" class="btn-ghost" type="button" hidden>Rename</button><button id="delete-thread" class="btn-ghost btn-danger" type="button" hidden>Delete</button></div></div>
+    <input id="board-search" class="board-search" type="search" placeholder="Search posts, files, commands…" autocomplete="off">
     <div id="board-filters" class="board-filters"></div>
     <div id="board-feed" class="board-feed"></div>
     <form id="board-form" class="board-form">
@@ -103,6 +106,21 @@
   <textarea id="board-md" readonly spellcheck="false"></textarea>
   <div class="club-actions"><button id="board-copy" class="btn-primary" type="button">Copy Markdown</button><button id="board-clear" class="btn-ghost" type="button">Clear all logs</button><span id="board-status"></span></div>
 </div>
+</article></dialog>
+
+<dialog id="recap-dialog"><div class="bar"><h2 id="recap-title">Daily Recap</h2><button id="recap-close" aria-label="Close">×</button></div><article class="club-editor">
+<p class="club-hint">Ready to paste into your thesis log, advisor update, or pull request.</p>
+<textarea id="recap-text" readonly spellcheck="false"></textarea>
+<div class="club-actions"><button id="recap-copy" class="btn-primary" type="button">Copy Recap</button><span id="recap-status"></span></div>
+</article></dialog>
+
+<dialog id="project-dialog"><div class="bar"><h2>Project Clubs</h2><button id="project-close" aria-label="Close">×</button></div><article class="club-editor">
+<p class="club-hint">Link any project folder to give it its own <code>.nightshift/</code> roster, progress board, and workspace <code>/nightshift</code> command.</p>
+<div class="proj-row"><input id="proj-path" type="text" placeholder="e.g. E:\Thesis" autocomplete="off"><button id="proj-browse" class="btn-ghost" type="button">Browse…</button></div>
+<div class="proj-row"><input id="proj-name" type="text" placeholder="Club display name (optional)" autocomplete="off"></div>
+<label class="voice-toggle"><input type="checkbox" id="proj-gitignore" checked> <span>Add <code>.nightshift/</code> to this folder’s <code>.gitignore</code></span></label>
+<div class="club-actions"><button id="proj-add" class="btn-primary" type="button">Add &amp; Open Club</button><span id="proj-status"></span></div>
+<div id="proj-list" class="proj-list"></div>
 </article></dialog>
 
 <dialog id="img-lightbox" class="lightbox"><img id="lightbox-img" src="avatar0.png" alt="Preview"><button id="lightbox-close" aria-label="Close">×</button></dialog>
