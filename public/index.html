@@ -14,7 +14,7 @@
     </div>
   </div>
   <div class="hud left"><button id="obj-connect" class="hud-link connection" type="button" title="Connections"><i></i><span id="signal"></span></button><span class="sep">·</span><select id="project-select" class="project-select" aria-label="Project club"><option value="global">Global</option></select><span class="sep">·</span><div class="switch mode-switch" role="group" aria-label="Club mode"><button id="mode-research" class="on" type="button">Research</button><button id="mode-coding" type="button">Coding</button></div><span class="sep">·</span><span id="count"></span><span class="sep">·</span><button id="hud-board" class="hud-link" type="button">Board <b id="board-count">0</b></button><span class="sep" id="chat-sep">·</span><button id="hud-chat" class="hud-link" type="button">Chat</button></div>
-  <div class="hud right"><button id="mini-btn" type="button" title="Mini corner mode (bottom-right above taskbar)">↘</button><button id="mute-btn" aria-pressed="false" title="Mute or unmute sound effects"></button><button id="hints" aria-pressed="false" title="Show room object labels">?</button><div class="nav"><button id="minus" aria-label="Zoom out">−</button><button id="reset" title="Reset zoom">100%</button><button id="plus" aria-label="Zoom in">+</button></div></div>
+  <div class="hud right"><button id="guide-btn" class="hud-pill" type="button" title="How to use Nightshift">Guide</button><button id="hints" class="hud-pill" aria-pressed="false" title="Show clickable labels on room objects">Labels</button><button id="mini-btn" type="button" title="Mini corner mode (bottom-right above taskbar)">↘</button><button id="mute-btn" aria-pressed="false" title="Mute or unmute sound effects"></button><div class="nav"><button id="minus" aria-label="Zoom out">−</button><button id="reset" title="Reset zoom">100%</button><button id="plus" aria-label="Zoom in">+</button></div></div>
   <button id="mini-expand" class="mini-expand" type="button" title="Expand Nightshift to full screen">↗ Expand</button>
   <aside id="chat-drawer" class="chat-drawer" hidden>
     <div class="chat-head"><div><b>Live Chat</b><span id="chat-thread" class="meta"></span></div><button id="chat-close" aria-label="Close">×</button></div>
@@ -139,6 +139,59 @@
 <label class="voice-toggle"><input type="checkbox" id="proj-gitignore" checked> <span>Add <code>.nightshift/</code> to this folder’s <code>.gitignore</code></span></label>
 <div class="club-actions"><button id="proj-add" class="btn-primary" type="button">Add &amp; Open Club</button><span id="proj-status"></span></div>
 <div id="proj-list" class="proj-list"></div>
+</article></dialog>
+
+<dialog id="guide-dialog"><div class="bar"><h2>How to Use Nightshift</h2><div class="bar-right"><div class="switch"><button id="gtab-start" class="on" type="button">Quick Start</button><button id="gtab-room" type="button">Room Map</button><button id="gtab-cmds" type="button">Commands</button></div><button id="guide-close" aria-label="Close">×</button></div></div><article class="guide-wrap">
+  <div id="guide-start">
+    <p class="club-hint">Nightshift stays quiet until you invite a chat in. Follow these 3 steps once to get running:</p>
+    <div class="guide-steps">
+      <div class="guide-step">
+        <span class="guide-num">1</span>
+        <div class="guide-body">
+          <div class="guide-head"><b>Sync `/nightshift` &amp; Instant Hooks</b><span class="meta" id="guide-sync-state">Checking…</span></div>
+          <p>Installs the <code>/nightshift</code> command for Antigravity &amp; OpenCode plus native Antigravity hooks so desks update instantly and never get stuck on Working.</p>
+          <div class="conn-btns"><button id="guide-sync-btn" class="btn-primary" type="button">Sync /nightshift &amp; Hooks</button><span id="guide-sync-msg" class="conn-msg"></span></div>
+        </div>
+      </div>
+      <div class="guide-step">
+        <span class="guide-num">2</span>
+        <div class="guide-body">
+          <div class="guide-head"><b>Pick your Project Club &amp; Mode</b><span class="meta" id="guide-proj-state">Global club</span></div>
+          <p>Link a folder (like your Thesis or app repo) so its threads, <code>progress.md</code>, and <code>.md</code> notes stay neatly separated. Switch <b>Research</b> or <b>Coding</b> in the bottom-left bar.</p>
+          <div class="conn-btns"><button id="guide-proj-btn" class="btn-ghost" type="button">Manage Project Folders…</button></div>
+        </div>
+      </div>
+      <div class="guide-step">
+        <span class="guide-num">3</span>
+        <div class="guide-body">
+          <div class="guide-head"><b>Invite a chat with `/nightshift`</b><span class="meta" id="guide-conn-state">0 connected</span></div>
+          <p>In Antigravity or OpenCode, type <code>/nightshift</code> (or <code>/nightshift #Thesis</code> to group updates in one thread). Type <code>/nightshift off</code> anytime to detach.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="guide-room" hidden>
+    <div class="guide-room-top"><p class="club-hint">Click any object in the clubroom — or click a card below to jump straight there:</p><button id="guide-labels-btn" class="btn-ghost" type="button">Toggle room labels</button></div>
+    <div class="guide-grid">
+      <button type="button" class="guide-card" data-jump="board"><b>Blackboard (back wall)</b><span>Club Message Board — project threads, file/command details, pins, search, and Daily Recap.</span></button>
+      <button type="button" class="guide-card" data-jump="library"><b>Bookcase (right wall)</b><span>Club Library (.md) — find, read formatted Markdown (tables &amp; code), edit, or open notes.</span></button>
+      <button type="button" class="guide-card" data-jump="club"><b>Bulletin Board (right wall)</b><span>Club Roster — rename desks and edit jobs visually for Research or Coding mode.</span></button>
+      <button type="button" class="guide-card" data-jump="floor"><b>Sliding Doors / Window</b><span>Switch between Floor 1 (daylight) and Floor 2 (evening) — 12 desks total.</span></button>
+      <button type="button" class="guide-card" data-jump="recess"><b>Sleeping Cat (left aisle)</b><span>Toggle Recess on or off — idle members relax around the room and perform antics.</span></button>
+      <button type="button" class="guide-card" data-jump="connect"><b>Bottom-left Connections</b><span>See connected tools, detach individual chats, toggle alerts/chimes, or test offline AI voices.</span></button>
+    </div>
+  </div>
+  <div id="guide-cmds" hidden>
+    <p class="club-hint">Handy commands and window shortcuts:</p>
+    <div class="cmd-list">
+      <div class="cmd-row"><code>/nightshift</code><span>Connect the current Antigravity or OpenCode chat to your active thread.</span></div>
+      <div class="cmd-row"><code>/nightshift #Thesis</code><span>Connect and log all updates from this chat into the <b># Thesis</b> thread.</span></div>
+      <div class="cmd-row"><code>/nightshift off</code><span>Detach this chat from Nightshift (other chats stay connected).</span></div>
+      <div class="cmd-row"><code>↘ Mini mode</code><span>Dock a small always-on-top clubroom in the bottom-right corner above the taskbar.</span></div>
+      <div class="cmd-row"><code>Minimize (_)</code><span>Minimizes normally to the taskbar; closing (<code>×</code>) keeps logging quietly in the system tray.</span></div>
+      <div class="cmd-row"><code>Right-click tray</code><span>Open full window, switch to Mini Corner Mode, or <b>Quit Nightshift</b> completely.</span></div>
+    </div>
+  </div>
 </article></dialog>
 
 <dialog id="img-lightbox" class="lightbox"><img id="lightbox-img" src="avatar0.png" alt="Preview"><button id="lightbox-close" aria-label="Close">×</button></dialog>

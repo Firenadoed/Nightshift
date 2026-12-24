@@ -308,7 +308,13 @@ function draw(){
   if(vi.message&&(vi.state==='installing'||vi.state==='error'||(vi.state==='done'&&!$('voice-result').textContent.includes('SmolLM2')))){
     $('voice-result').textContent=vi.message
   }
-  $('skills-status').textContent=(sk.antigravity&&sk.opencode)?'Synced':'Needs sync'
+  $('skills-status').textContent=(sk.antigravity&&sk.opencode&&sk.hooks)?'Synced · Hooks active':(sk.antigravity&&sk.opencode)?'Synced · Click to add hooks':'Needs sync'
+  if($('guide-sync-state')){
+    $('guide-sync-state').textContent=(sk.antigravity&&sk.opencode&&sk.hooks)?'✓ Ready (Hooks active)':'Click Sync below'
+    const pName=data.project&&data.project!=='global'?(data.projects||[]).find(p=>p.path===data.project)?.name||data.project:'Global club'
+    $('guide-proj-state').textContent=`${pName} · ${data.club_mode==='coding'?'Coding':'Research'}`
+    $('guide-conn-state').textContent=activeNames.length?`Connected: ${activeNames.join(' + ')}`:'0 connected (waiting for /nightshift)'
+  }
   $('h-ag').className='harness-pill '+(opted?'active':data.connections?.folders?'ready':'')
   $('ag').textContent=opted?`Connected (${opted} ${opted===1?'session':'sessions'})`:(data.connections?.folders?'Standby · run /nightshift':'Waiting for /nightshift')
   $('h-oc').className='harness-pill '+(ocActive?'active':plugin?'ready':'')
@@ -1101,6 +1107,44 @@ async function openLibrary(){
 $('obj-library').onclick=openLibrary
 $('notes-close').onclick=()=>$('notes-dialog').close()
 $('notes-dialog').onclick=e=>{if(e.target===$('notes-dialog'))$('notes-dialog').close()}
+function setGuideTab(tab){
+  $('gtab-start').classList.toggle('on',tab==='start')
+  $('gtab-room').classList.toggle('on',tab==='room')
+  $('gtab-cmds').classList.toggle('on',tab==='cmds')
+  $('guide-start').hidden=tab!=='start'
+  $('guide-room').hidden=tab!=='room'
+  $('guide-cmds').hidden=tab!=='cmds'
+}
+$('gtab-start').onclick=()=>setGuideTab('start')
+$('gtab-room').onclick=()=>setGuideTab('room')
+$('gtab-cmds').onclick=()=>setGuideTab('cmds')
+$('guide-btn').onclick=()=>{playSfx('paper');setGuideTab('start');$('guide-sync-msg').textContent='';$('guide-dialog').showModal()}
+$('guide-close').onclick=()=>$('guide-dialog').close()
+$('guide-dialog').onclick=e=>{if(e.target===$('guide-dialog'))$('guide-dialog').close()}
+$('guide-sync-btn').onclick=async()=>{
+  const b=$('guide-sync-btn');b.disabled=true;$('guide-sync-msg').textContent='Syncing…'
+  try{
+    const r=await fetch('/api/club/sync',{method:'POST'})
+    const j=await r.json().catch(()=>({}))
+    if(!r.ok||!j.ok)throw Error('Sync failed')
+    $('guide-sync-msg').textContent=j.hooks_ok?'Synced /nightshift & Antigravity hooks!':'Synced /nightshift!'
+  }catch(e){$('guide-sync-msg').textContent=e.message}
+  b.disabled=false
+}
+$('guide-proj-btn').onclick=()=>{$('guide-dialog').close();$('proj-status').textContent='';renderProjectList();$('project-dialog').showModal()}
+$('guide-labels-btn').onclick=()=>{$('hints').click();$('guide-dialog').close()}
+document.querySelectorAll('#guide-room .guide-card').forEach(card=>{
+  card.onclick=()=>{
+    const t=card.dataset.jump
+    $('guide-dialog').close()
+    if(t==='board')openBoard()
+    else if(t==='library')openLibrary()
+    else if(t==='club')$('obj-club').click()
+    else if(t==='floor')$('obj-floor').click()
+    else if(t==='recess')$('obj-recess').click()
+    else if(t==='connect')$('obj-connect').click()
+  }
+})
 async function openBoard(){
   playSfx('chalk')
   setBoardTab('feed')

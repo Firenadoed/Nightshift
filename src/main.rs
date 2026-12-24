@@ -578,6 +578,7 @@ impl AppState {
                 "skills": {
                     "antigravity": ag_skill.is_file(),
                     "opencode": oc_cmd.is_file(),
+                    "hooks": antigravity_hooks_installed(),
                 }
             }
         })
@@ -1355,6 +1356,14 @@ fn parse_table_rows(md: &str) -> Vec<DeskSpec> {
 
 fn antigravity_hooks_path() -> PathBuf {
     home_dir().join(".gemini/config/hooks.json")
+}
+
+fn antigravity_hooks_installed() -> bool {
+    fs::read_to_string(antigravity_hooks_path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.get("nightshift").cloned())
+        .is_some()
 }
 
 fn merge_nightshift_hooks(existing: Value, exe_path: &str) -> Value {
