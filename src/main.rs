@@ -372,6 +372,7 @@ impl AppState {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn add_board_post(
         &mut self,
         agent: &str,
@@ -429,14 +430,12 @@ impl AppState {
             .board
             .iter_mut()
             .find(|p| p.agent == agent && p.thread == target_thread)
+            && post.details.last().map(String::as_str) != Some(d.as_str())
+            && post.details.len() < 20
         {
-            if post.details.last().map(String::as_str) != Some(d.as_str())
-                && post.details.len() < 20
-            {
-                post.details.push(d);
-                self.board_rev += 1;
-                rewrite_progress_md(&self.board);
-            }
+            post.details.push(d);
+            self.board_rev += 1;
+            rewrite_progress_md(&self.board);
         }
     }
 
@@ -518,9 +517,7 @@ impl AppState {
         text: &str,
         thread: Option<&str>,
     ) -> Option<(BoardPost, String)> {
-        let Some(agent) = self.office.get_mut(id) else {
-            return None;
-        };
+        let agent = self.office.get_mut(id)?;
         agent["status"] = json!(status);
         if let Some(history) = agent["events"].as_array_mut() {
             history.insert(
@@ -2473,7 +2470,7 @@ fn respond(mut r: Request, state: &State, port: u16) {
         let root = notes_root_dir();
         let mut found = Vec::new();
         collect_md_files(&root, &root, 0, &mut found);
-        found.sort_by(|a, b| b.3.cmp(&a.3));
+        found.sort_by_key(|a| std::cmp::Reverse(a.3));
         let files: Vec<Value> = found
             .into_iter()
             .map(|(rel, name, size, modified)| json!({"rel": rel, "name": name, "size": size, "modified": modified}))
@@ -3044,5 +3041,31 @@ fn main() {
         // Keep running quietly in the Windows system tray when the window is closed.
         // Right-click the tray icon -> Quit Nightshift to exit completely.
         tray::run_tray(url, open_window_for_tray);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{safe_rel_md, url_decode};
+    use std::path::Path;
+
+    #[test]
+    fn safe_rel_md_accepts_nested_markdown_and_rejects_traversal() {
+        assert_eq!(safe_rel_md("notes.md").as_deref(), Some(Path::new("notes.md")));
+        assert_eq!(
+            safe_rel_md("chapters\\ch1.md").as_deref(),
+            Some(Path::new("chapters/ch1.md"))
+        );
+        assert!(safe_rel_md("../secret.md").is_none());
+        assert!(safe_rel_md("/etc/passwd.md").is_none());
+        assert!(safe_rel_md("C:/Windows/win.md").is_none());
+        assert!(safe_rel_md("notes.txt").is_none());
+        assert!(safe_rel_md("").is_none());
+    }
+
+    #[test]
+    fn url_decode_decodes_percent_and_plus() {
+        assert_eq!(url_decode("chapters%2Fch%201.md"), "chapters/ch 1.md");
+        assert_eq!(url_decode("my+note.md"), "my note.md");
     }
 }

@@ -1,4 +1,5 @@
 #[cfg(windows)]
+#[allow(clippy::upper_case_acronyms)]
 mod win {
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
@@ -273,7 +274,8 @@ mod win {
         true
     }
 
-    static CTX: OnceLock<(String, fn(&str))> = OnceLock::new();
+    type OpenFn = fn(&str);
+    static CTX: OnceLock<(String, OpenFn)> = OnceLock::new();
 
     unsafe extern "system" fn wnd_proc(
         hwnd: HWND,
@@ -284,23 +286,23 @@ mod win {
         unsafe {
             match msg {
                 WM_TIMER => {
-                    if w == TIMER_WATCH_MIN {
-                        if let Some(target) = find_nightshift_window() {
-                            if IsIconic(target) != 0 {
-                                // Instead of minimizing away into the taskbar, dock small in the bottom-right corner!
-                                dock_mini();
-                            } else if IsZoomed(target) != 0 {
-                                // When maximized again, drop always-on-top so it behaves like a normal window.
-                                SetWindowPos(
-                                    target,
-                                    HWND_NOTOPMOST,
-                                    0,
-                                    0,
-                                    0,
-                                    0,
-                                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                                );
-                            }
+                    if w == TIMER_WATCH_MIN
+                        && let Some(target) = find_nightshift_window()
+                    {
+                        if IsIconic(target) != 0 {
+                            // Instead of minimizing away into the taskbar, dock small in the bottom-right corner!
+                            dock_mini();
+                        } else if IsZoomed(target) != 0 {
+                            // When maximized again, drop always-on-top so it behaves like a normal window.
+                            SetWindowPos(
+                                target,
+                                HWND_NOTOPMOST,
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                            );
                         }
                     }
                     0
@@ -308,10 +310,10 @@ mod win {
                 WM_TRAY => {
                     let event = (l as u32) & 0xffff;
                     if event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK {
-                        if !restore_full() {
-                            if let Some((u, f)) = CTX.get() {
-                                f(u);
-                            }
+                        if !restore_full()
+                            && let Some((u, f)) = CTX.get()
+                        {
+                            f(u);
                         }
                         return 0;
                     }
@@ -346,24 +348,24 @@ mod win {
                 WM_COMMAND => {
                     let id = w & 0xffff;
                     if id == ID_OPEN {
-                        if !restore_full() {
-                            if let Some((u, f)) = CTX.get() {
-                                f(u);
-                            }
+                        if !restore_full()
+                            && let Some((u, f)) = CTX.get()
+                        {
+                            f(u);
                         }
                     } else if id == ID_MINI {
-                        if !dock_mini() {
-                            if let Some((u, f)) = CTX.get() {
-                                f(u);
-                                std::thread::spawn(|| {
-                                    for _ in 0..20 {
-                                        std::thread::sleep(std::time::Duration::from_millis(150));
-                                        if dock_mini() {
-                                            break;
-                                        }
+                        if !dock_mini()
+                            && let Some((u, f)) = CTX.get()
+                        {
+                            f(u);
+                            std::thread::spawn(|| {
+                                for _ in 0..20 {
+                                    std::thread::sleep(std::time::Duration::from_millis(150));
+                                    if dock_mini() {
+                                        break;
                                     }
-                                });
-                            }
+                                }
+                            });
                         }
                     } else if id == ID_QUIT {
                         DestroyWindow(hwnd);
@@ -415,7 +417,7 @@ mod win {
             if hwnd.is_null() {
                 return;
             }
-            let mut icon = LoadIconW(hinst, 1usize as *const u16);
+            let mut icon = LoadIconW(hinst, std::ptr::dangling::<u16>());
             if icon.is_null() {
                 icon = LoadIconW(null_mut(), 32512usize as *const u16);
             }

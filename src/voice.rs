@@ -571,3 +571,29 @@ pub fn start_install_async() -> Result<(), String> {
     });
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::sha256_file;
+
+    #[test]
+    fn sha256_matches_fips_180_4_vectors() {
+        let dir = std::env::temp_dir().join(format!("nightshift-sha-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let empty = dir.join("empty.bin");
+        let abc = dir.join("abc.bin");
+        std::fs::write(&empty, b"").unwrap();
+        std::fs::write(&abc, b"abc").unwrap();
+
+        assert_eq!(
+            sha256_file(&empty).unwrap(),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_file(&abc).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

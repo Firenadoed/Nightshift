@@ -87,6 +87,23 @@ Nightshift **never** auto-connects to your everyday chats. It only tracks a conv
 
 ---
 
+## How It Works (Architecture)
+
+```text
+Antigravity / OpenCode ──▶ 127.0.0.1:5174 (Nightshift.exe · Rust)
+                               ├── Embedded Clubroom UI (HTML/CSS/JS + pixel sprites)
+                               ├── Per-project .nightshift/ (club.md, progress.md, notes)
+                               ├── Pure Win32 System Tray & Mini Corner docking
+                               └── Offline voice/ (SmolLM2 135M + llama.cpp, SHA-256 verified)
+```
+
+- **Single lightweight Rust binary:** Built on just two runtime crates (`tiny_http` + `serde_json`), embedding the entire frontend and pixel-art atlases inside `Nightshift.exe` with pure Win32 FFI for the system tray and corner-docked mini mode.
+- **Local-only event hub:** Listens exclusively on `127.0.0.1:5174`, watching opted-in Antigravity transcripts and accepting JSON updates from OpenCode or any local script.
+- **Plain-file project state:** Each Project Club stores human-readable `club.md` rosters, threaded `progress.md` logs, and media inside `.nightshift/` right alongside your project.
+- **Self-contained offline AI:** The installer bundles CPU-only **SmolLM2 135M** + `llama.cpp` (~122 MB, verified via pure-Rust SHA-256) and automatically falls back to built-in templates if disabled or unavailable.
+
+---
+
 <details>
 <summary><strong>For Developers & Advanced Users (Local API, Building from Source, Releases)</strong></summary>
 
