@@ -224,6 +224,7 @@ struct AppState {
     connected_sessions: Vec<(String, String)>,
     detached_sessions: Vec<String>,
     hook_opted_in: Vec<(String, String)>,
+    hook_turn_started_ms: u64,
     generation: u64,
 }
 
@@ -263,6 +264,7 @@ impl AppState {
             connected_sessions: Vec::new(),
             detached_sessions: Vec::new(),
             hook_opted_in: Vec::new(),
+            hook_turn_started_ms: 0,
             generation: 0,
         }
     }
@@ -1025,6 +1027,55 @@ fn safe_media_name(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
+fn collect_recent_images(
+    dir: &std::path::Path,
+    since_ms: u64,
+    depth: u8,
+    out: &mut Vec<(PathBuf, u64)>,
+) {
+    if depth > 3 || out.len() >= 32 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if out.len() >= 32 {
+            break;
+        }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if ft.is_dir() {
+            if matches!(
+                name.as_str(),
+                ".git" | ".nightshift" | "node_modules" | "target" | ".tools" | "dist" | "voice" | "__pycache__" | ".venv" | "venv"
+            ) {
+                continue;
+            }
+            collect_recent_images(&path, since_ms, depth + 1, out);
+        } else if ft.is_file()
+            && is_image_ext(&path)
+            && let Ok(meta) = entry.metadata()
+            && meta.len() > 0
+            && meta.len() <= 10_000_000
+            && let Some(modified) = meta
+                .modified()
+                .ok()
+                .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+            && modified >= since_ms
+        {
+            out.push((path, modified));
+        }
+    }
 }
 
 fn ingest_image(raw_path: &str) -> Option<String> {
@@ -2833,6 +2884,7 @@ fn respond(mut r: Request, state: &State, port: u16) {
 
         match event {
             "PreInvocation" => {
+                s.hook_turn_started_ms = now();
                 let snippet: String = user_input.chars().take(72).collect();
                 let msg = if snippet.is_empty() || is_trigger {
                     "Thinking on the next step".to_string()
@@ -2905,6 +2957,79 @@ fn respond(mut r: Request, state: &State, port: u16) {
                 } else {
                     for wid in working_ids {
                         s.update(&wid, "done", "Finished turn");
+                    }
+                }
+                // Auto-attach newly generated sprites/charts from the active project folder during this turn.
+                let now_ms = now();
+                let floor_ms = now_ms.saturating_sub(60_000);
+                let since_ms = if s.hook_turn_started_ms > 0 {
+                    s.hook_turn_started_ms.saturating_sub(2_000).max(floor_ms)
+                } else {
+                    floor_ms
+                };
+                s.hook_turn_started_ms = 0;
+                let scan_root = active_project_path().or_else(|| {
+                    hook_paths
+                        .first()
+                        .map(PathBuf::from)
+                        .filter(|p| p.is_dir())
+                });
+                if let Some(root) = scan_root {
+                    let mut recent = Vec::new();
+                    collect_recent_images(&root, since_ms, 0, &mut recent);
+                    recent.sort_by_key(|a| std::cmp::Reverse(a.1));
+                    let recent_names: Vec<String> = s
+                        .board
+                        .iter()
+                        .filter(|p| p.thread == thread && now_ms.saturating_sub(p.time) < 120_000)
+                        .flat_map(|p| p.images.iter())
+                        .filter_map(|m| m.split_once('-').map(|(_, tail)| tail.to_string()))
+                        .collect();
+                    let mut added_imgs = Vec::new();
+                    let mut added_labels = Vec::new();
+                    for (img_path, _) in recent {
+                        if added_imgs.len() >= 4 {
+                            break;
+                        }
+                        let raw_name = img_path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        let safe_tail: String = raw_name
+                            .chars()
+                            .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+                            .take(64)
+                            .collect();
+                        if recent_names.iter().any(|n| n == &safe_tail) {
+                            continue;
+                        }
+                        if let Some(stored) = ingest_image(&img_path.to_string_lossy()) {
+                            added_imgs.push(stored);
+                            added_labels.push(raw_name);
+                        }
+                    }
+                    if !added_imgs.is_empty() {
+                        if let Some(post) = s.board.iter_mut().find(|p| {
+                            p.agent == lead
+                                && p.thread == thread
+                                && now_ms.saturating_sub(p.time) < 120_000
+                                && p.images.len() < 4
+                        }) {
+                            for img in added_imgs {
+                                if post.images.len() < 4 {
+                                    post.images.push(img);
+                                }
+                            }
+                            s.board_rev += 1;
+                            rewrite_progress_md(&s.board);
+                        } else {
+                            let summary = format!("Generated visuals: {}", added_labels.join(", "));
+                            let dets = added_labels
+                                .iter()
+                                .map(|n| format!("FILE: Generated {n}"))
+                                .collect();
+                            s.add_board_post(&lead, None, "done", Some(&thread), &summary, dets, added_imgs);
+                        }
                     }
                 }
             }
@@ -3467,7 +3592,10 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{merge_nightshift_hooks, path_in_project, resolve_note_path, safe_rel_md, url_decode};
+    use super::{
+        collect_recent_images, merge_nightshift_hooks, now, path_in_project, resolve_note_path,
+        safe_rel_md, url_decode,
+    };
     use std::path::Path;
 
     #[test]
@@ -3526,5 +3654,25 @@ mod tests {
         assert!(!path_in_project(proj, "E:\\Thesis2"));
         assert!(!path_in_project(proj, "E:\\Portfolio"));
         assert!(!path_in_project(proj, ""));
+    }
+
+    #[test]
+    fn collect_recent_images_finds_fresh_pngs_and_skips_ignored_dirs() {
+        let root = std::env::temp_dir().join(format!("nightshift-img-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let sprites = root.join("sprites");
+        let ignored = root.join(".nightshift/media");
+        std::fs::create_dir_all(&sprites).unwrap();
+        std::fs::create_dir_all(&ignored).unwrap();
+        let since = now().saturating_sub(5_000);
+        let good = sprites.join("hero.png");
+        let skip = ignored.join("cached.png");
+        std::fs::write(&good, b"\x89PNG\r\n\x1a\n1234").unwrap();
+        std::fs::write(&skip, b"\x89PNG\r\n\x1a\n1234").unwrap();
+        let mut out = Vec::new();
+        collect_recent_images(&root, since, 0, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].0.file_name().unwrap(), "hero.png");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
