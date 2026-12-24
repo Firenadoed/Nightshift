@@ -548,12 +548,14 @@ $('project-select').onchange=async()=>{
   }
 }
 $('proj-browse').onclick=async()=>{
-  const b=$('proj-browse');b.disabled=true
+  const b=$('proj-browse');b.disabled=true;$('proj-status').textContent='Opening folder picker…'
   try{
     const r=await fetch('/api/projects/browse',{method:'POST'})
     const j=await r.json().catch(()=>({}))
-    if(j.ok&&j.path)$('proj-path').value=j.path
-  }finally{b.disabled=false}
+    if(j.ok&&j.path){$('proj-path').value=j.path;$('proj-status').textContent=''}
+    else $('proj-status').textContent=j.error||''
+  }catch(e){$('proj-status').textContent=`Browse failed: ${e.message}`}
+  finally{b.disabled=false}
 }
 $('proj-add').onclick=async()=>{
   const b=$('proj-add');b.disabled=true;$('proj-status').textContent='Setting up project club…'

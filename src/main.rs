@@ -705,6 +705,33 @@ fn active_data_dir() -> PathBuf {
     nightshift_dir()
 }
 
+fn norm_dir_key(p: &std::path::Path) -> String {
+    let resolved = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let s = resolved.to_string_lossy().replace('\\', "/");
+    let stripped = s.strip_prefix("//?/").unwrap_or(&s);
+    stripped.trim_end_matches('/').to_ascii_lowercase()
+}
+
+fn path_in_project(proj: &std::path::Path, candidate: &str) -> bool {
+    let trimmed = candidate.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let pk = norm_dir_key(proj);
+    let ck = norm_dir_key(std::path::Path::new(trimmed));
+    if pk.is_empty() || ck.is_empty() {
+        return false;
+    }
+    ck == pk || ck.starts_with(&format!("{pk}/"))
+}
+
+fn any_path_matches_active_project(candidates: &[&str]) -> bool {
+    let Some(proj) = active_project_path() else {
+        return false;
+    };
+    candidates.iter().any(|c| path_in_project(&proj, c))
+}
+
 fn notes_root_dir() -> PathBuf {
     if let Some(proj) = active_project_path() {
         return proj;
@@ -2367,7 +2394,19 @@ fn respond(mut r: Request, state: &State, port: u16) {
             let _ = r.respond(Response::empty(400));
             return;
         }
+        let cwd = data["cwd"].as_str().unwrap_or("").trim();
+        let has_active_proj = active_project_path().is_some();
+        let matches_proj = !cwd.is_empty() && any_path_matches_active_project(&[cwd]);
         let mut s = state.lock().unwrap();
+        // Option B: if a Project Club is active and OpenCode is running in that folder, auto-connect.
+        // If OpenCode is running in a DIFFERENT folder while a Project Club is active, ignore it.
+        if has_active_proj && !cwd.is_empty() && !matches_proj {
+            let _ = r.respond(Response::empty(204));
+            return;
+        }
+        if matches_proj && !s.opencode_active {
+            s.opencode_active = true;
+        }
         if s.opencode_active {
             let lead = s.lead_id();
             let msg = data["message"].as_str().unwrap_or(status);
@@ -2724,6 +2763,20 @@ fn respond(mut r: Request, state: &State, port: u16) {
         let is_trigger = !is_detach
             && (lower_input.contains("/nightshift") || lower_input.contains("/nighshift"));
 
+        let mut hook_paths: Vec<&str> = Vec::new();
+        if let Some(c) = data["cwd"].as_str().filter(|v| !v.trim().is_empty()) {
+            hook_paths.push(c);
+        }
+        if let Some(arr) = data["workspacePaths"].as_array() {
+            for item in arr {
+                if let Some(p) = item.as_str().filter(|v| !v.trim().is_empty()) {
+                    hook_paths.push(p);
+                }
+            }
+        }
+        let has_active_proj = active_project_path().is_some();
+        let matches_proj = any_path_matches_active_project(&hook_paths);
+
         let mut s = state.lock().unwrap();
         let lead = s.lead_id();
         if !cid.is_empty() && is_detach {
@@ -2735,21 +2788,31 @@ fn respond(mut r: Request, state: &State, port: u16) {
             respond_json(r, 200, json!({"ok": true, "detached": true}));
             return;
         }
+        // When a specific Project Club is selected, ignore hooks from other folders unless explicitly triggered.
+        if has_active_proj && !hook_paths.is_empty() && !matches_proj && !is_trigger {
+            respond_json(r, 200, json!({"ok": true, "ignored_other_project": true}));
+            return;
+        }
+        let was_detached = !cid.is_empty() && s.detached_sessions.iter().any(|id| id == &cid);
         let mut opted = !cid.is_empty()
             && (s.connected_sessions.iter().any(|(id, _)| id == &cid)
                 || s.hook_opted_in.iter().any(|(id, _)| id == &cid));
-        if !cid.is_empty() && is_trigger && !opted {
-            let thread = user_input
-                .split_whitespace()
-                .skip_while(|w| {
-                    let lw = w.to_ascii_lowercase();
-                    !lw.starts_with("/nightshift") && !lw.starts_with("/nighshift")
-                })
-                .nth(1)
-                .map(clean_thread)
-                .filter(|t| !t.is_empty())
-                .map(|t| s.set_active_thread(&t))
-                .unwrap_or_else(|| s.active_thread.clone());
+        if !cid.is_empty() && (is_trigger || (matches_proj && !was_detached)) && !opted {
+            let thread = if is_trigger {
+                user_input
+                    .split_whitespace()
+                    .skip_while(|w| {
+                        let lw = w.to_ascii_lowercase();
+                        !lw.starts_with("/nightshift") && !lw.starts_with("/nighshift")
+                    })
+                    .nth(1)
+                    .map(clean_thread)
+                    .filter(|t| !t.is_empty())
+                    .map(|t| s.set_active_thread(&t))
+                    .unwrap_or_else(|| s.active_thread.clone())
+            } else {
+                s.active_thread.clone()
+            };
             s.hook_opted_in.push((cid.clone(), thread.clone()));
             if !s.connected_sessions.iter().any(|(id, _)| id == &cid) {
                 s.connected_sessions.push((cid.clone(), thread));
@@ -2876,7 +2939,19 @@ fn respond(mut r: Request, state: &State, port: u16) {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
-        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Choose a project folder for this Nightshift Club'; if ($d.ShowDialog() -eq 'OK') { Write-Output $d.SelectedPath }";
+        let script = concat!(
+            "Add-Type -AssemblyName System.Windows.Forms; ",
+            "Add-Type -AssemblyName System.Drawing; ",
+            "$f = New-Object System.Windows.Forms.Form; ",
+            "$f.TopMost = $true; $f.StartPosition = 'CenterScreen'; ",
+            "$f.ShowInTaskbar = $false; $f.Opacity = 0; $f.Size = New-Object System.Drawing.Size(1,1); ",
+            "$f.Show(); $f.Activate(); ",
+            "$d = New-Object System.Windows.Forms.FolderBrowserDialog; ",
+            "$d.Description = 'Choose a project folder for this Nightshift Club'; ",
+            "$d.UseDescriptionForTitle = $true; ",
+            "if ($d.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }; ",
+            "$f.Dispose()"
+        );
         let out = cmd
             .args(["-NoProfile", "-STA", "-Command", script])
             .output();
@@ -3392,7 +3467,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{merge_nightshift_hooks, resolve_note_path, safe_rel_md, url_decode};
+    use super::{merge_nightshift_hooks, path_in_project, resolve_note_path, safe_rel_md, url_decode};
     use std::path::Path;
 
     #[test]
@@ -3441,5 +3516,15 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("--hook Stop"));
+    }
+
+    #[test]
+    fn path_in_project_matches_root_and_subfolders_only() {
+        let proj = Path::new("E:/Thesis");
+        assert!(path_in_project(proj, "E:\\Thesis"));
+        assert!(path_in_project(proj, "e:/thesis/chapters"));
+        assert!(!path_in_project(proj, "E:\\Thesis2"));
+        assert!(!path_in_project(proj, "E:\\Portfolio"));
+        assert!(!path_in_project(proj, ""));
     }
 }
