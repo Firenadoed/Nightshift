@@ -288,22 +288,18 @@ mod win {
                 WM_TIMER => {
                     if w == TIMER_WATCH_MIN
                         && let Some(target) = find_nightshift_window()
+                        && IsZoomed(target) != 0
                     {
-                        if IsIconic(target) != 0 {
-                            // Instead of minimizing away into the taskbar, dock small in the bottom-right corner!
-                            dock_mini();
-                        } else if IsZoomed(target) != 0 {
-                            // When maximized again, drop always-on-top so it behaves like a normal window.
-                            SetWindowPos(
-                                target,
-                                HWND_NOTOPMOST,
-                                0,
-                                0,
-                                0,
-                                0,
-                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                            );
-                        }
+                        // When maximized again, drop always-on-top so it behaves like a normal window.
+                        SetWindowPos(
+                            target,
+                            HWND_NOTOPMOST,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                        );
                     }
                     0
                 }
