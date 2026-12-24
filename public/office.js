@@ -878,22 +878,24 @@ async function loadBoard(keepSelection=false){
 }
 let notesFiles=[],selectedNote='',notesQuery='',noteMode='preview'
 function renderMdInline(raw){
-  const codeSpans=[]
-  let s=esc(raw).replace(/`([^`]+)`/g,(_,c)=>{
-    const idx=codeSpans.length
-    codeSpans.push(`<code>${c}</code>`)
-    return `\x00CODE${idx}\x00`
-  })
+  const tokens=[]
+  const stash=html=>{const idx=tokens.length;tokens.push(html);return `\x00TOK${idx}\x00`}
+  // Strip inline HTML comments and normalize simple <br> tags before escaping
+  let cleaned=raw.replace(/<!--[\s\S]*?-->/g,'').replace(/<br\s*\/?>/gi,'\n')
+  let s=esc(cleaned).replace(/`([^`]+)`/g,(_,c)=>stash(`<code>${c}</code>`))
   s=s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g,(_,label,href)=>{
     const safe=/^(https?:\/\/|#)/i.test(href)?href:'#'
-    return `<a href="${safe}" target="_blank" rel="noopener noreferrer">${label}</a>`
+    const ext=/^https?:\/\//i.test(safe)?' ↗':''
+    return stash(`<a href="${safe}" target="_blank" rel="noopener noreferrer">${label}${ext}</a>`)
   })
+  s=s.replace(/\bhttps?:\/\/[^\s<)]+/g,url=>stash(`<a href="${url}" target="_blank" rel="noopener noreferrer">${url} ↗</a>`))
   s=s.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
      .replace(/__([^_]+)__/g,'<strong>$1</strong>')
      .replace(/~~([^~]+)~~/g,'<del>$1</del>')
      .replace(/(^|[^\w*])\*([^*\n]+)\*(?!\*)/g,'$1<em>$2</em>')
      .replace(/(^|[^\w_])_([^_\n]+)_(?!_)/g,'$1<em>$2</em>')
-  return s.replace(/\x00CODE(\d+)\x00/g,(_,i)=>codeSpans[+i]||'')
+     .replace(/\n/g,'<br>')
+  return s.replace(/\x00TOK(\d+)\x00/g,(_,i)=>tokens[+i]||'')
 }
 function splitMdRow(line){
   return line.trim().replace(/^\|/,'').replace(/\|$/,'').split('|').map(c=>c.trim())
@@ -902,13 +904,26 @@ function isMdTableSep(line){
   const t=line.trim()
   return t.includes('|')&&/^\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/.test(t)
 }
+function stripHtmlCommentsOutsideFences(src){
+  const parts=src.split(/(```[\s\S]*?```)/g)
+  return parts.map((p,idx)=>idx%2===1?p:p.replace(/<!--[\s\S]*?-->/g,'')).join('')
+}
 function renderMarkdown(src){
-  const lines=(src||'').replace(/\r\n?/g,'\n').split('\n')
+  const cleanSrc=stripHtmlCommentsOutsideFences((src||'').replace(/\r\n?/g,'\n'))
+  const lines=cleanSrc.split('\n')
   const out=[]
   let i=0
   while(i<lines.length){
     const line=lines[i]
     if(!line.trim()){i++;continue}
+    // Skip standalone <details> / </details> wrapper lines cleanly and turn <summary> into a subheading
+    if(/^\s*<\/?details>\s*$/i.test(line)){i++;continue}
+    const sumM=line.match(/^\s*<summary>([\s\S]*?)<\/summary>\s*$/i)
+    if(sumM){
+      const label=sumM[1].replace(/<\/?[^>]+>/g,'').trim()
+      if(label)out.push(`<h3>${renderMdInline(label)}</h3>`)
+      i++;continue
+    }
     // Fenced code block
     const fence=line.match(/^```(\S*)/)
     if(fence){
@@ -1072,16 +1087,20 @@ $('note-open').onclick=async()=>{
 function setBoardTab(tab){
   boardTab=tab
   $('btab-feed').classList.toggle('on',tab==='feed')
-  $('btab-notes').classList.toggle('on',tab==='notes')
   $('btab-raw').classList.toggle('on',tab==='raw')
   $('board-view').hidden=tab!=='feed'
-  $('board-notes').hidden=tab!=='notes'
   $('board-raw').hidden=tab!=='raw'
-  if(tab==='notes')loadNotes()
 }
 $('btab-feed').onclick=()=>setBoardTab('feed')
-$('btab-notes').onclick=()=>setBoardTab('notes')
 $('btab-raw').onclick=()=>setBoardTab('raw')
+async function openLibrary(){
+  playSfx('paper')
+  $('notes-dialog').showModal()
+  await loadNotes()
+}
+$('obj-library').onclick=openLibrary
+$('notes-close').onclick=()=>$('notes-dialog').close()
+$('notes-dialog').onclick=e=>{if(e.target===$('notes-dialog'))$('notes-dialog').close()}
 async function openBoard(){
   playSfx('chalk')
   setBoardTab('feed')

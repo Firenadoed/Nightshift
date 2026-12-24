@@ -9,6 +9,7 @@
       <button class="hotspot" id="obj-window" aria-label="Switch floor via window" title="Switch floor"></button>
       <button class="hotspot" id="obj-board" aria-label="Club Message Board"><span class="obj-tag" id="board-tag">Club Board</span></button>
       <button class="hotspot" id="obj-club" aria-label="Club Roster"><span class="obj-tag">Club Roster</span></button>
+      <button class="hotspot" id="obj-library" aria-label="Club Library (.md)"><span class="obj-tag">Library (.md)</span></button>
       <button class="hotspot" id="obj-recess" aria-label="Toggle Recess"><span class="obj-tag" id="recess-tag">Recess on</span></button>
     </div>
   </div>
@@ -83,7 +84,7 @@
 <div class="club-actions"><button id="club-save" class="btn-primary">Save &amp; Sync /nightshift</button><button id="club-reset" class="btn-ghost">Reset default</button><span id="club-status"></span></div>
 </article></dialog>
 
-<dialog id="board-dialog"><div class="bar"><h2>Club Message Board</h2><div class="bar-right"><div class="switch"><button id="btab-feed" class="on" type="button">Board</button><button id="btab-notes" type="button">Notes (.md)</button><button id="btab-raw" type="button">progress.md</button></div><button id="board-close" aria-label="Close">×</button></div></div><article class="board-wrap">
+<dialog id="board-dialog"><div class="bar"><h2>Club Message Board</h2><div class="bar-right"><div class="switch"><button id="btab-feed" class="on" type="button">Board</button><button id="btab-raw" type="button">progress.md</button></div><button id="board-close" aria-label="Close">×</button></div></div><article class="board-wrap">
 <div id="board-view" class="board-layout">
   <div class="thread-col">
     <form id="thread-form" class="thread-form"><input id="new-thread" type="text" placeholder="New project thread…" autocomplete="off"><button type="submit" class="btn-ghost" title="Create thread">+</button></form>
@@ -102,7 +103,15 @@
     </form>
   </div>
 </div>
-<div id="board-notes" class="board-layout" hidden>
+<div id="board-raw" hidden>
+  <p class="club-path" id="board-path"></p>
+  <textarea id="board-md" readonly spellcheck="false"></textarea>
+  <div class="club-actions"><button id="board-copy" class="btn-primary" type="button">Copy Markdown</button><button id="board-clear" class="btn-ghost" type="button">Clear all logs</button><span id="board-status"></span></div>
+</div>
+</article></dialog>
+
+<dialog id="notes-dialog"><div class="bar"><h2>Club Library · Notes (.md)</h2><button id="notes-close" aria-label="Close">×</button></div><article class="board-wrap">
+<div class="board-layout">
   <div class="thread-col">
     <div class="thread-form"><input id="notes-search" type="search" placeholder="Find .md files…" autocomplete="off"><button id="notes-new" type="button" class="btn-ghost" title="New markdown note">+</button></div>
     <p class="club-path" id="notes-root"></p>
@@ -114,11 +123,6 @@
     <textarea id="note-editor" class="note-editor" hidden spellcheck="false" placeholder="Write Markdown here…"></textarea>
     <p id="note-status" class="conn-msg"></p>
   </div>
-</div>
-<div id="board-raw" hidden>
-  <p class="club-path" id="board-path"></p>
-  <textarea id="board-md" readonly spellcheck="false"></textarea>
-  <div class="club-actions"><button id="board-copy" class="btn-primary" type="button">Copy Markdown</button><button id="board-clear" class="btn-ghost" type="button">Clear all logs</button><span id="board-status"></span></div>
 </div>
 </article></dialog>
 
