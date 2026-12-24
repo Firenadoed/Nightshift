@@ -630,7 +630,7 @@ fn xdg_config_dir() -> PathBuf {
 }
 
 fn plugin_path() -> PathBuf {
-    xdg_config_dir().join("opencode/plugins/nightshift/index.ts")
+    xdg_config_dir().join("opencode/plugins/nightshift.js")
 }
 
 fn antigravity_skill_path() -> PathBuf {
@@ -2356,6 +2356,8 @@ fn respond(mut r: Request, state: &State, port: u16) {
     if matches!(path, "/api/connect" | "/api/disconnect") && r.method() == &Method::Post {
         let target = plugin_path();
         let install = path == "/api/connect";
+        let legacy_dir = xdg_config_dir().join("opencode/plugins/nightshift");
+        let _ = fs::remove_dir_all(&legacy_dir);
         let result: Result<(), std::io::Error> = if install {
             match target.parent() {
                 Some(p) => fs::create_dir_all(p),
