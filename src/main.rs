@@ -225,6 +225,8 @@ struct AppState {
     detached_sessions: Vec<String>,
     hook_opted_in: Vec<(String, String)>,
     hook_turn_started_ms: u64,
+    hook_turn_goal: String,
+    hook_turn_details: Vec<String>,
     generation: u64,
 }
 
@@ -265,6 +267,8 @@ impl AppState {
             detached_sessions: Vec::new(),
             hook_opted_in: Vec::new(),
             hook_turn_started_ms: 0,
+            hook_turn_goal: String::new(),
+            hook_turn_details: Vec::new(),
             generation: 0,
         }
     }
@@ -469,6 +473,8 @@ impl AppState {
                 | "Response recorded"
                 | "New turn started"
                 | "Turn finished"
+                | "Finished turn"
+                | "Turn interrupted"
                 | "Received a new request"
                 | "Started subagent task"
                 | "Messaging a club member"
@@ -1094,6 +1100,85 @@ fn collect_recent_images(
             out.push((path, modified));
         }
     }
+}
+
+fn finish_turn_board_post(
+    s: &mut AppState,
+    agent: &str,
+    thread: &str,
+    since_ms: u64,
+    fallback_root: Option<PathBuf>,
+) -> Option<(BoardPost, String)> {
+    let goal = std::mem::take(&mut s.hook_turn_goal);
+    let details = std::mem::take(&mut s.hook_turn_details);
+    s.hook_turn_started_ms = 0;
+
+    // Collect up to 4 newly generated sprites/charts from this turn.
+    let now_ms = now();
+    let scan_root = active_project_path().or(fallback_root);
+    let mut added_imgs = Vec::new();
+    let mut added_labels = Vec::new();
+    if let Some(root) = scan_root {
+        let mut recent = Vec::new();
+        collect_recent_images(&root, since_ms, 0, &mut recent);
+        recent.sort_by_key(|a| std::cmp::Reverse(a.1));
+        let recent_names: Vec<String> = s
+            .board
+            .iter()
+            .filter(|p| p.thread == thread && now_ms.saturating_sub(p.time) < 120_000)
+            .flat_map(|p| p.images.iter())
+            .filter_map(|m| m.split_once('-').map(|(_, tail)| tail.to_string()))
+            .collect();
+        for (img_path, _) in recent {
+            if added_imgs.len() >= 4 {
+                break;
+            }
+            let raw_name = img_path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let safe_tail: String = raw_name
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+                .take(64)
+                .collect();
+            if recent_names.iter().any(|n| n == &safe_tail) {
+                continue;
+            }
+            if let Some(stored) = ingest_image(&img_path.to_string_lossy()) {
+                added_imgs.push(stored);
+                added_labels.push(raw_name);
+            }
+        }
+    }
+
+    if details.is_empty() && added_imgs.is_empty() {
+        return None;
+    }
+
+    let mut all_details = details;
+    for lbl in &added_labels {
+        let d = format!("FILE: Generated {lbl}");
+        if !all_details.contains(&d) && all_details.len() < 20 {
+            all_details.push(d);
+        }
+    }
+    let summary = if !goal.is_empty() {
+        format!("Finished: {goal}")
+    } else if !added_labels.is_empty() {
+        format!("Generated visuals: {}", added_labels.join(", "))
+    } else {
+        let files = all_details.iter().filter(|d| d.starts_with("FILE:")).count();
+        let cmds = all_details.iter().filter(|d| d.starts_with("CMD:")).count();
+        match (files, cmds) {
+            (f, c) if f > 0 && c > 0 => format!("Updated {f} file(s) and ran {c} command(s)."),
+            (f, 0) if f > 0 => format!("Updated {f} file(s)."),
+            (0, c) if c > 0 => format!("Completed {c} tool/command step(s)."),
+            _ => "Completed turn.".to_string(),
+        }
+    };
+    let post = s.add_board_post(agent, None, "done", Some(thread), &summary, all_details, added_imgs);
+    Some((post, summary))
 }
 
 fn auto_attach_recent_images(
@@ -2548,7 +2633,10 @@ fn respond(mut r: Request, state: &State, port: u16) {
         }
         if matches_proj && !s.opencode_active {
             s.opencode_active = true;
+            let map: HashMap<String, String> = s.connected_sessions.iter().cloned().collect();
+            save_sessions(true, &map);
         }
+        let mut logged_turn = None;
         if s.opencode_active {
             let lead = s.lead_id();
             let thread = s.active_thread.clone();
@@ -2566,20 +2654,30 @@ fn respond(mut r: Request, state: &State, port: u16) {
             } else {
                 lead.clone()
             };
-            if status == "working" && s.hook_turn_started_ms == 0 {
-                s.hook_turn_started_ms = now();
-            }
-            if status == "working" || status == "idle" {
+            if status == "working" {
+                if s.hook_turn_started_ms == 0 {
+                    s.hook_turn_started_ms = now();
+                    s.hook_turn_details.clear();
+                }
                 s.update_desk_only(&target_id, status, msg);
-            } else {
-                let logged = s.update(&target_id, status, msg);
-                // Keep phrasing non-blocking after lock drop if needed; here we just log cleanly.
-                let _ = logged;
-            }
-            if !tool.is_empty() {
-                s.append_detail_to_latest(&target_id, Some(&thread), format!("CMD: {tool}"));
-            }
-            if status == "done" {
+                if !tool.is_empty() {
+                    let entry = if msg.starts_with("Editing ") || msg.starts_with("Writing ") {
+                        format!("FILE: {msg}")
+                    } else if msg.starts_with("Running: ") || msg.starts_with("Drawing ") {
+                        format!("CMD: {msg}")
+                    } else {
+                        format!("CMD: {tool}")
+                    };
+                    if !s.hook_turn_details.contains(&entry) && s.hook_turn_details.len() < 15 {
+                        s.hook_turn_details.push(entry);
+                    }
+                }
+            } else if status == "idle" {
+                s.update_desk_only(&target_id, status, msg);
+            } else if status == "blocked" {
+                logged_turn = s.update(&target_id, status, msg);
+            } else if status == "done" {
+                s.update_desk_only(&target_id, "done", msg);
                 let now_ms = now();
                 let floor_ms = now_ms.saturating_sub(60_000);
                 let since_ms = if s.hook_turn_started_ms > 0 {
@@ -2587,15 +2685,16 @@ fn respond(mut r: Request, state: &State, port: u16) {
                 } else {
                     floor_ms
                 };
-                s.hook_turn_started_ms = 0;
                 let fallback = if !cwd.is_empty() {
                     Some(PathBuf::from(cwd)).filter(|p| p.is_dir())
                 } else {
                     None
                 };
-                auto_attach_recent_images(&mut s, &target_id, &thread, since_ms, fallback);
+                logged_turn = finish_turn_board_post(&mut s, &target_id, &thread, since_ms, fallback);
             }
         }
+        drop(s);
+        spawn_board_phrasing(state, logged_turn);
         let _ = r.respond(Response::empty(204));
         return;
     }
@@ -3017,8 +3116,14 @@ fn respond(mut r: Request, state: &State, port: u16) {
 
         match event {
             "PreInvocation" => {
-                s.hook_turn_started_ms = now();
+                if s.hook_turn_started_ms == 0 {
+                    s.hook_turn_started_ms = now();
+                    s.hook_turn_details.clear();
+                }
                 let snippet: String = user_input.chars().take(72).collect();
+                if !snippet.is_empty() && !is_trigger && s.hook_turn_goal.is_empty() {
+                    s.hook_turn_goal = snippet.clone();
+                }
                 let msg = if snippet.is_empty() || is_trigger {
                     "Thinking on the next step".to_string()
                 } else {
@@ -3082,8 +3187,11 @@ fn respond(mut r: Request, state: &State, port: u16) {
                     other => (format!("Using {other}"), None),
                 };
                 s.update_desk_only(&target_id, "working", &msg);
-                if let Some(d) = detail {
-                    s.append_detail_to_latest(&target_id, Some(&thread), d);
+                if let Some(d) = detail
+                    && !s.hook_turn_details.contains(&d)
+                    && s.hook_turn_details.len() < 15
+                {
+                    s.hook_turn_details.push(d);
                 }
             }
             "PostInvocation" => {
@@ -3098,13 +3206,13 @@ fn respond(mut r: Request, state: &State, port: u16) {
                     .map(|(k, _)| k.clone())
                     .collect();
                 if working_ids.is_empty() {
-                    s.update(&lead, "done", "Finished turn");
+                    s.update_desk_only(&lead, "done", "Finished turn");
                 } else {
                     for wid in working_ids {
-                        s.update(&wid, "done", "Finished turn");
+                        s.update_desk_only(&wid, "done", "Finished turn");
                     }
                 }
-                // Auto-attach newly generated sprites/charts from the active project folder during this turn.
+                // Post ONE clean summary card for the whole turn (with details & newly generated sprites/charts).
                 let now_ms = now();
                 let floor_ms = now_ms.saturating_sub(60_000);
                 let since_ms = if s.hook_turn_started_ms > 0 {
@@ -3112,12 +3220,15 @@ fn respond(mut r: Request, state: &State, port: u16) {
                 } else {
                     floor_ms
                 };
-                s.hook_turn_started_ms = 0;
                 let fallback = hook_paths
                     .first()
                     .map(PathBuf::from)
                     .filter(|p| p.is_dir());
-                auto_attach_recent_images(&mut s, &lead, &thread, since_ms, fallback);
+                let logged = finish_turn_board_post(&mut s, &lead, &thread, since_ms, fallback);
+                drop(s);
+                spawn_board_phrasing(state, logged);
+                respond_json(r, 200, json!({"ok": true}));
+                return;
             }
             _ => {}
         }
