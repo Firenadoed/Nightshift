@@ -23,19 +23,20 @@ That’s it! Everything — including the offline AI that gives characters their
 
 ## Clicking Around the Room
 
-Everything in Nightshift is built right into the clubroom — click objects in the room (or click the **`?`** button in the bottom-right corner to reveal every label at once):
+Everything in Nightshift is built right into the clubroom — click objects in the room, click **`Labels`** in the bottom-right corner to reveal every clickable object at once, or click **`Guide`** for the built-in 3-step walkthrough:
 
 ![Interactive objects in the Nightshift clubroom](docs/hotspots.png)
 
 | Room Object | What It Does |
 | :--- | :--- |
-| **Blackboard** (back wall) | Opens the **Club Message Board** — project threads, **Notes (`.md`)**, and `progress.md` |
+| **Blackboard** (back wall) | Opens the **Club Message Board** — project threads, clickable file/command details, inline sprites/charts, and `progress.md` |
+| **Bookcase** (right wall) | Opens the **Club Library (`.md`)** — search, read formatted Markdown (headings, GFM tables, code blocks, checklists), quick-edit, or open notes in Obsidian/VS Code |
 | **Bulletin Board** (right wall) | Opens the **Club Roster** — rename desks and assign jobs visually |
 | **Sliding doors or window** (left wall) | Switch between **Floor 1** (daylight) and **Floor 2** (evening) — 12 desks total |
 | **Sleeping cat** (left aisle) | Turns **Recess** on or off. Idle members relax around the room. Every 45–90 seconds, one randomly chosen idle member performs an antic. Each has 15 scenes, shuffled without repeats. |
 | **Any Character** | Opens their details, current job, bio, and recent activity |
 | **Bottom-left Bar** | Open **Connections**, switch **Project Club** folder, toggle **Research / Coding**, or open **Board** and **Chat** |
-| **Bottom-right Bar** | Toggle **`?`** object labels, zoom in/out, or mute/unmute cozy room sound effects |
+| **Bottom-right Bar** | Open **Guide**, toggle **Labels**, dock into **Mini Corner Mode (`↘`)**, mute/unmute room SFX, or zoom |
 
 ---
 
@@ -52,33 +53,31 @@ Want to customize what each desk does? Just type a new **Role name** and **Job**
 
 ---
 
-## Project Clubs, Threads & Notes (`.md`)
+## Project Clubs, Threads & Club Library (`.md`)
 
-Click the **Blackboard** (or **Board** in the bottom-left) to open the **Club Message Board**:
+Click the **Blackboard** (or **Board** in the bottom-left) for your **Club Message Board**, and click the **Bookcase** on the right wall for your **Club Library (`.md`)**:
 
 ![Threaded Club Message Board with agent avatars](docs/board.png)
 
-- **One folder = one Project Club:** Pick any project folder from the **Project Club** switcher in the bottom-left bar. Nightshift keeps that project's `progress.md`, threads, and custom roster inside its own `.nightshift/` folder.
-- **Organized by thread:** Create a thread like **`# Thesis`** and click **Set active for agents** — or type `/nightshift #Thesis` in any chat. Smaller side topics can be tucked neatly under **`# General`**.
-- **Rich, clickable updates:** Every post shows the member's **face**, **role**, **status**, and **timestamp**. Click any post to expand edited files, commands, or **inline image previews** (click any image to zoom).
-- **Search, Pin & Daily Recap:** Search across every thread by keyword or filename, **Pin (`★`)** key findings to the top, or click **Daily Recap** to compile today's finished work and edited files into a clean summary you can paste anywhere.
-- **Built-in Notes (`.md`) finder:** Switch to the **Notes (`.md`)** tab inside the Board to search, read, quick-edit, or create `.md` files in your active project folder — or click **Open in app** to launch a note in Obsidian, VS Code, or Notepad.
+- **One folder = one Project Club:** Pick any project folder from the **Project Club** switcher in the bottom-left bar (using **Browse…**). Nightshift keeps that project's `progress.md`, threads, and custom roster inside its own `.nightshift/` folder.
+- **One clean card per turn:** Live tool calls animate the desks and speech bubbles without spamming the Board. When a turn finishes, Nightshift posts a single summary card with edited files, commands, and any **newly generated sprites or thesis plots** automatically attached (click any image to zoom).
+- **Organized by thread:** Create threads like **`# Thesis`** or **`# Chapter2`**, search across all posts/files/commands, **Pin (`★`)** key findings to the top, tuck side-topics under **`# General`**, or click **Recap** for a paste-ready Daily Recap.
+- **Bookcase Markdown Library (`.md`):** Click the **Bookcase** to browse and search `.md` files in your active project folder with formatted **Preview** (headings, GFM tables, code blocks, checklists, clickable links), one-click **Edit**, or **Open in app**.
 
 ---
 
 ## Connecting Your AI Assistant
 
-Nightshift **never** auto-connects to your everyday chats. It only tracks a conversation when you type **`/nightshift`** (and remembers active sessions across restarts until you detach them or run `/nightshift off`).
-
-1. **In Nightshift:** Click the **Bulletin Board → Save & Sync `/nightshift`** (this sets up the `/nightshift` command for both Antigravity and OpenCode automatically).
-2. **In Antigravity:** Type `/nightshift` (or `/nightshift #Thesis`) in any chat. Your main chat takes Desk 01, and any helper agents it spawns automatically sit at their matching desks.
-3. **In OpenCode:** Open **Connections** (bottom-left) → click **Connect OpenCode**, run `/reload` in OpenCode, then type `/nightshift` whenever you want a session to join the club.
+1. **One-click setup:** Open **Guide** (bottom-right) or **Connections** (bottom-left) and click **Sync `/nightshift` & Hooks**. This registers `/nightshift` plus native **Antigravity lifecycle hooks** (`~/.gemini/config/hooks.json`) for instant start/tool/stop updates.
+2. **Project Club auto-connect (Antigravity & OpenCode):** Whenever a **Project Club** folder is selected, Antigravity and OpenCode chats running inside that folder **connect automatically** — no `/nightshift` needed — while chats in other folders stay ignored so projects never mix.
+3. **Global club (strict opt-in):** When **Global club** is selected, nothing auto-connects. Type **`/nightshift`** (or **`/nightshift #Thesis`**) in any chat to join, and **`/nightshift off`** to detach.
+4. **OpenCode setup:** Click **Connections → Connect OpenCode** (installs the zero-import v2 plugin to `~/.config/opencode/plugins/nightshift.js`) and run `/reload` in OpenCode once.
 
 ---
 
 ## Everyday Comfort & Privacy
 
-- **Quiet System Tray:** Closing the window minimizes Nightshift to the Windows taskbar tray so it keeps logging updates silently in the background. Left-click the tray icon to reopen, or right-click → **Quit Nightshift** to exit.
+- **Mini Corner Mode (`↘`) & System Tray:** Click **`↘`** in the bottom-right bar to float a tiny always-on-top clubroom above the Windows taskbar while you write or code (click **`↗ Expand`** to pop back). Minimizing (`_`) minimizes normally to the taskbar; closing (`×`) keeps Nightshift logging quietly in the system tray (right-click tray → **Quit Nightshift** to exit).
 - **Done & Blocked Alerts + Cozy SFX:** Get a desktop notification and soft chime when an agent finishes a long task (`Done`) or needs your approval (`Blocked`), plus gentle room sound effects (1-click mute in the bottom-right).
 - **Read-only Live Chat Drawer:** Click **Chat** in the bottom-left bar to peek at the active conversation from inside the clubroom (kept in memory only; toggleable in **Connections**).
 - **100% local & private:** Nightshift only listens on your own computer (`127.0.0.1`). Nothing is uploaded, and your private prompts and code never leave your PC.
@@ -98,7 +97,7 @@ Antigravity / OpenCode ──▶ 127.0.0.1:5174 (Nightshift.exe · Rust)
 ```
 
 - **Single lightweight Rust binary:** Built on just two runtime crates (`tiny_http` + `serde_json`), embedding the entire frontend and pixel-art atlases inside `Nightshift.exe` with pure Win32 FFI for the system tray and corner-docked mini mode.
-- **Local-only event hub:** Listens exclusively on `127.0.0.1:5174`, watching opted-in Antigravity transcripts and accepting JSON updates from OpenCode or any local script.
+- **Local-only event hub:** Listens exclusively on `127.0.0.1:5174`, receiving instant native Antigravity lifecycle hooks (`--hook` → `/api/hook`), OpenCode v2 plugin events (`/api/harness/opencode`), transcript backups, and direct `/api/status` / `/api/board` posts.
 - **Plain-file project state:** Each Project Club stores human-readable `club.md` rosters, threaded `progress.md` logs, and media inside `.nightshift/` right alongside your project.
 - **Self-contained offline AI:** The installer bundles CPU-only **SmolLM2 135M** + `llama.cpp` (~122 MB, verified via pure-Rust SHA-256) and automatically falls back to built-in templates if disabled or unavailable.
 
