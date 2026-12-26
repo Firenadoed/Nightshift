@@ -54,8 +54,17 @@ i{display:inline-block;width:7px;height:7px;background:var(--state,var(--green))
 .laptop{left:62%;top:-20%;background-position-y:100%}
 .far .laptop{left:-62%;top:16%;z-index:-1}
 .member{animation:rest 4.1s steps(1) var(--offset) infinite}
-.working .member{animation:typing 1.12s steps(1) var(--offset) infinite}
-.working .laptop{animation:screen 1.12s steps(1) var(--offset) infinite}
+.working .member{animation:typing .78s steps(1) var(--offset) infinite,work-bob .78s ease-in-out var(--offset) infinite}
+.working .laptop{animation:screen .78s steps(1) var(--offset) infinite}
+@keyframes work-bob{0%,100%{translate:0 0}50%{translate:0 -1.5px}}
+.work-pill{display:none;position:absolute;bottom:106%;left:50%;transform:translateX(-50%);align-items:center;gap:5px;padding:3px 8px;border-radius:9px;background:#141a28f0;border:1px solid #3f6f66;color:#d6fff2;font-size:clamp(9px,1.28cqw,11px);font-weight:600;white-space:nowrap;max-width:26cqw;overflow:hidden;pointer-events:none;z-index:5;box-shadow:0 4px 12px #05071288}
+.seat.working:not(.wandering):not(:has(.work-speech)) .work-pill{display:flex}
+.work-pill .wp-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.work-pill .dots{display:inline-flex;align-items:center;gap:2.5px;flex-shrink:0}
+.work-pill .dots i{width:4px;height:4px;border-radius:50%;background:var(--green);animation:dot-bounce 1.05s ease-in-out infinite}
+.work-pill .dots i:nth-child(2){animation-delay:.18s}
+.work-pill .dots i:nth-child(3){animation-delay:.36s}
+@keyframes dot-bounce{0%,80%,100%{transform:translateY(0);opacity:.45}40%{transform:translateY(-3px);opacity:1}}
 .seat[data-place=president] .laptop{top:24%}
 .seat[data-place=studio] .laptop{display:none}
 .seat[data-place=studio].working:before{content:'';position:absolute;left:-120%;top:29%;width:135%;height:8%;transform:skewY(-23deg);background:linear-gradient(90deg,#9afffa55 44%,transparent 44% 56%,#9afffa55 56%);animation:scan 2.3s steps(7) infinite;pointer-events:none}

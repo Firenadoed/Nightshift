@@ -2457,7 +2457,7 @@ fn watch(state: State) {
                         a["status"] == "working"
                             && now().saturating_sub(
                                 a["events"][0]["time"].as_u64().unwrap_or_default(),
-                            ) > 90000
+                            ) > 300_000
                     });
                 if stale {
                     s.update(&id, "idle", "No recent signal");

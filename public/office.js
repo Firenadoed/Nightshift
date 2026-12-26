@@ -234,10 +234,10 @@ function draw(){
       node.style.setProperty('--column',`${j*20}%`)
       node.style.setProperty('--stature',stature(j))
       node.style.setProperty('--offset',`${-j*.19}s`)
-      node.innerHTML=`<span class="laptop"></span><span class="member"></span><span class="tag"><i></i><span></span></span>`
+      node.innerHTML=`<span class="laptop"></span><span class="member"></span><span class="work-pill"><span class="dots"><i></i><i></i><i></i></span><span class="wp-text"></span></span><span class="tag"><i></i><span></span></span>`
       node.onclick=()=>choose(j+6*floor(),true)
       $('world').append(node)
-      seatNodes.push({node,name:node.querySelector('.tag span')})
+      seatNodes.push({node,name:node.querySelector('.tag span'),wp:node.querySelector('.wp-text')})
     }
   }
   syncRecess()
@@ -251,6 +251,10 @@ function draw(){
     node.setAttribute('aria-label',`${name(i)}: ${a.status}`)
     node.title=name(i)
     seatNodes[j].name.textContent=tagName(i)
+    if(a.status==='working'){
+      const raw=a.events[0]?.text||'Working'
+      seatNodes[j].wp.textContent=raw.replace(/^Working on:\s*/i,'').slice(0,32)
+    }
     count+=Number(a.status==='working')
   }
   $('count').textContent=`${floorLabel} · ${count}/6 working`
