@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Nightshift · Research clubroom</title><link rel="icon" href="avatar0.png"><link rel="stylesheet" href="office.css"></head>
+<title>Nightshift · Research clubroom</title><link rel="icon" href="avatar0.png"><link rel="stylesheet" href="office.css"><link rel="stylesheet" href="room.css"></head>
 <body>
 <main class="stage">
   <div id="viewport">
@@ -16,6 +16,8 @@
   <div class="hud left"><button id="obj-connect" class="hud-link connection" type="button" title="Connections"><i></i><span id="signal"></span></button><span class="sep">·</span><select id="project-select" class="project-select" aria-label="Project club"><option value="global">Global</option></select><span class="sep">·</span><div class="switch mode-switch" role="group" aria-label="Club mode"><button id="mode-research" class="on" type="button">Research</button><button id="mode-coding" type="button">Coding</button></div><span class="sep">·</span><span id="count"></span><span class="sep">·</span><button id="hud-board" class="hud-link" type="button">Board <b id="board-count">0</b></button><span class="sep" id="chat-sep">·</span><button id="hud-chat" class="hud-link" type="button">Chat</button></div>
   <div class="hud right"><button id="guide-btn" class="hud-pill" type="button" title="How to use Nightshift">Guide</button><button id="hints" class="hud-pill" aria-pressed="false" title="Show clickable labels on room objects">Labels</button><button id="mini-btn" type="button" title="Mini corner mode (bottom-right above taskbar)">↘</button><button id="mute-btn" aria-pressed="false" title="Mute or unmute sound effects"></button><div class="nav"><button id="minus" aria-label="Zoom out">−</button><button id="reset" title="Reset zoom">100%</button><button id="plus" aria-label="Zoom in">+</button></div></div>
   <button id="mini-expand" class="mini-expand" type="button" title="Expand Nightshift to full screen">↗ Expand</button>
+  <button id="room-menu" type="button" aria-haspopup="dialog"><i></i><b>Clubroom</b><span id="room-count">Room tools</span></button>
+  <aside id="practice" hidden aria-label="Practice controls"></aside>
   <aside id="chat-drawer" class="chat-drawer" hidden>
     <div class="chat-head"><div><b>Live Chat</b><span id="chat-thread" class="meta"></span></div><button id="chat-close" aria-label="Close">×</button></div>
     <div id="chat-feed" class="chat-feed"></div>
@@ -91,7 +93,7 @@
     <div id="thread-list" class="thread-list"></div>
   </div>
   <div class="feed-col">
-    <div class="thread-head"><b id="thread-title"># General</b><div class="thread-head-actions"><button id="set-active-thread" class="btn-ghost" type="button" hidden>Use this thread</button><span id="active-thread-badge" class="active-pill"><i></i>Active</span><button id="recap-thread" class="btn-ghost" type="button">Recap</button><button id="copy-thread-md" class="btn-ghost" type="button">Copy</button><button id="rename-thread" class="btn-ghost" type="button" hidden>Rename</button><button id="delete-thread" class="btn-ghost btn-danger" type="button" hidden>Delete</button></div></div>
+    <div class="thread-head"><b id="thread-title"># General</b><div class="thread-head-actions"><button id="set-active-thread" class="btn-ghost" type="button" hidden>Use this thread</button><span id="active-thread-badge" class="active-pill"><i></i>Active</span><button id="recap-thread" class="btn-ghost" type="button">Recap</button><button id="copy-thread-md" class="btn-ghost" type="button">Copy</button><button id="board-clear" class="btn-ghost btn-danger" type="button">Clear</button><button id="rename-thread" class="btn-ghost" type="button" hidden>Rename</button><button id="delete-thread" class="btn-ghost btn-danger" type="button" hidden>Delete</button></div></div>
     <input id="board-search" class="board-search" type="search" placeholder="Search posts, files, commands…" autocomplete="off">
     <div id="board-filters" class="board-filters"></div>
     <div id="board-feed" class="board-feed"></div>
@@ -106,7 +108,7 @@
 <div id="board-raw" hidden>
   <p class="club-path" id="board-path"></p>
   <textarea id="board-md" readonly spellcheck="false"></textarea>
-  <div class="club-actions"><button id="board-copy" class="btn-primary" type="button">Copy Markdown</button><button id="board-clear" class="btn-ghost" type="button">Clear all logs</button><span id="board-status"></span></div>
+  <div class="club-actions"><button id="board-copy" class="btn-primary" type="button">Copy Markdown</button><span id="board-status"></span></div>
 </div>
 </article></dialog>
 
@@ -196,4 +198,8 @@
 
 <dialog id="img-lightbox" class="lightbox"><img id="lightbox-img" src="avatar0.png" alt="Preview"><button id="lightbox-close" aria-label="Close">×</button></dialog>
 
-<script src="antics.js"></script><script src="office.js"></script></body></html>
+<dialog id="station" aria-labelledby="station-title">
+  <div class="bar"><button type="button" id="station-home" aria-label="Room menu">☷</button><h2 id="station-title">Clubroom</h2><button type="button" id="station-close" aria-label="Close">×</button></div>
+  <article id="station-body"></article><div id="station-message" role="status"></div>
+</dialog>
+<script src="antics.js"></script><script src="office.js"></script><script src="room.js"></script></body></html>

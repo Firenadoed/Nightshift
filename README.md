@@ -66,11 +66,28 @@ Click the **Blackboard** (or **Board** in the bottom-left) for your **Club Messa
 
 ---
 
+## Clubroom tools
+
+Click **Clubroom** in the top left or turn on **Labels**. Both floors have a session screen, green project notebook, QA terminal, mail tray, art rail and clock. To preview the new controls without posting to the live board, open **QA bench → Try the room**. Use **Exit** or Escape to return.
+
+- **Session screen** shows signals across registered projects. A quiet session is marked “No recent signal” after five minutes, not failed. Open an order to return to its project.
+- **Project notebook** prepares editable handoffs. Automatic briefings update only the marked section of `.nightshift/memory.md`; keep personal notes outside it. Decisions, instructions and research notes are separate Markdown files. Sync `/nightshift` again to add the new read-back instructions to installed commands.
+- **QA bench** groups reported results and retries. A command without a result does not count as a pass. The **Mail tray** summarizes orders since the last acknowledgement and offers an optional daily reminder while the selected room runs.
+- **Art rail** shows board attachments, side-by-side comparisons, local preview links and Git changes. A checkpoint saves a patch for tracked changes against HEAD, excluding untracked files. The **Task queue** is manual; copy an assignment to the appropriate chat when ready.
+- **Wall clock** reports observed activity, not billable hours. The project journal keeps the latest 5,000 records in `usage.json`. Overlapping activity counts once toward project time. Board clearing does not erase this journal or your notebook.
+- **Signals** configures tray alerts, snooze, quiet hours and optional phone delivery. Updates to the OpenCode connector require **Connections → Reinstall plugin**, then `/reload` in OpenCode.
+
+### Reporting results and responding to requests
+
+Custom connectors can POST a `kind: "step"` to `/api/board` with `cwd`, `thread`, `session`, `agent`, `order_id`, `body` and `check: {"name":"Chart labels","state":"passed","duration":350,"evidence":"Nine assertions passed."}`. Durations are milliseconds.
+
+For an interactive request, post a blocked step with `status: "blocked"`, a unique `request_id`, and an `actions` array containing only supported actions (`approve`, `decline`, `retry`, `cancel`, `reply`). Include the specific operation and scope in `body`. The agent must poll `POST /api/room/action` with `op: "poll"`, the same `cwd`, `thread`, `session`, `order_id`, `request_id` and `post` (returned numeric post ID). A null `selection` means no answer yet. Consume a non-null selection once, then send `op: "ack"` and `ok: true` or `false` with the same identifiers. Post a normal status update when work resumes. Requests expire after ten minutes or on restart. Read-only tools offer **Copy reply** instead.
+
 ## Connecting Your AI Assistant
 
 1. **One-click setup:** Open **Guide** (bottom-right) or **Connections** (bottom-left) and click **Sync `/nightshift` & Hooks**. This registers `/nightshift` plus native **Antigravity lifecycle hooks** (`~/.gemini/config/hooks.json`) for instant start/tool/stop updates.
-2. **Project Club auto-connect (Antigravity & OpenCode):** Whenever a **Project Club** folder is selected, Antigravity and OpenCode chats running inside that folder **connect automatically** — no `/nightshift` needed — while chats in other folders stay ignored so projects never mix.
-3. **Global club (strict opt-in):** When **Global club** is selected, nothing auto-connects. Type **`/nightshift`** (or **`/nightshift #Thesis`**) in any chat to join, and **`/nightshift off`** to detach.
+2. **Project Club auto-connect (Antigravity & OpenCode):** Hooks with a workspace path inside a registered folder route to that project even when another room is visible. The most specific registered folder wins.
+3. **Global club:** For chats outside registered projects, select Global and type **`/nightshift`** (or **`/nightshift #Thesis`**) to connect.
 4. **OpenCode setup:** Click **Connections → Connect OpenCode** (installs the zero-import v2 plugin to `~/.config/opencode/plugins/nightshift.js`) and run `/reload` in OpenCode once.
 
 ---
@@ -80,7 +97,7 @@ Click the **Blackboard** (or **Board** in the bottom-left) for your **Club Messa
 - **Mini Corner Mode (`↘`) & System Tray:** Click **`↘`** in the bottom-right bar to float a tiny always-on-top clubroom above the Windows taskbar while you write or code (click **`↗ Expand`** to pop back). Minimizing (`_`) minimizes normally to the taskbar; closing (`×`) keeps Nightshift logging quietly in the system tray (right-click tray → **Quit Nightshift** to exit).
 - **Done & Blocked Alerts + Cozy SFX:** Get a desktop notification and soft chime when an agent finishes a long task (`Done`) or needs your approval (`Blocked`), plus gentle room sound effects (1-click mute in the bottom-right).
 - **Read-only Live Chat Drawer:** Click **Chat** in the bottom-left bar to peek at the active conversation from inside the clubroom (kept in memory only; toggleable in **Connections**).
-- **100% local & private:** Nightshift only listens on your own computer (`127.0.0.1`). Nothing is uploaded, and your private prompts and code never leave your PC.
+- **Local by default:** Nightshift listens on `127.0.0.1`. Optional phone alerts send generic status messages to a user-selected ntfy.sh topic. The topic stays in the local application profile, not in the project folder.
 - **Built-in offline dialogue (0 cloud tokens):** The Windows installer bundles a tiny CPU-only local model (**SmolLM2 135M** via `llama.cpp`, ~122 MB) so characters speak in character and phrase board updates naturally — completely offline. Open **Connections → Try sample dialogue** to test it, or uncheck it anytime to use built-in text templates instead.
 - **Easy uninstall:** Windows **Settings → Apps → Nightshift → Uninstall** removes the app and all bundled offline AI files while keeping your saved club roster and progress logs intact.
 

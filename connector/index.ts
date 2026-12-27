@@ -24,11 +24,15 @@ export default {
         ? process.cwd()
         : "");
 
-    const send = (status, message, tool = "") => {
+    const tests = new Map();
+    const send = (status, message, tool, event, role = "", extra = {}) => {
+      const session = event?.sessionID || event?.sessionId || event?.properties?.sessionID;
+      const goal = event?.type === "session.execution.started" && typeof event?.title === "string"
+        ? event.title.slice(0, 180) : undefined;
       void fetch("http://127.0.0.1:5174/api/harness/opencode", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status, message, cwd, tool }),
+        body: JSON.stringify({ status, message, cwd, tool, session, goal, role, parent:event?.parentID, ...extra }),
         signal: AbortSignal.timeout(800),
       }).catch(() => {});
     };
@@ -49,12 +53,30 @@ export default {
         } else if (cmdShort && (tool === "bash" || tool === "shell")) {
           label = `Running: ${cmdShort}`;
         }
-        send(tool === "question" ? "blocked" : "working", label, tool);
+        const role = ["task", "subagent", "invoke_subagent"].includes(tool)
+          ? args.Role || args.role || args.subagent_type || "Club member" : "";
+        const extra = {};
+        if (rawPath && ["edit","write","patch"].includes(tool)) extra.file = String(rawPath);
+        if (/^(?:(?:npm|pnpm|yarn|cargo|go|bun|dotnet)\s+(?:run\s+)?test\b|(?:python\s+-m\s+)?pytest\b|(?:npx\s+)?(?:vitest|jest|playwright test)\b)/i.test(cmdShort)) {
+          const check = { name:cmdShort, command:String(rawCmd).slice(0,180), state:"running" };
+          const id = event.callID || event.callId;
+          if (id) tests.set(id,{check,start:Date.now()});
+          extra.check = check;
+        }
+        send(tool === "question" ? "blocked" : "working", label, tool, event, role, extra);
       });
       await ctx.tool.hook("execute.after", (event) => {
+        const id = event?.callID || event?.callId;
+        const prior = tests.get(id);
+        if (prior) {
+          tests.delete(id);
+          const code = event?.exitCode ?? event?.metadata?.exit;
+          const state = event?.status === "error" ? "failed" : typeof code === "number" ? (code === 0 ? "passed" : "failed") : "unknown";
+          send("working","Test run returned","",event,"",{check:{...prior.check,state,duration:Date.now()-prior.start,evidence:typeof code === "number"?`Exit status ${code}`:"No exit status reported."}});
+        }
         if (event?.status === "error") {
           const tool = String(event?.tool || "").toLowerCase();
-          send("blocked", "A tool reported an error", tool);
+          send("blocked", "A tool reported an error", tool, event);
         }
       });
     }
@@ -71,10 +93,10 @@ export default {
             "session.execution.failed",
           ],
         })) {
-          if (e.type === "session.execution.started") send("working", "New turn started");
-          else if (e.type === "session.execution.failed") send("blocked", "Turn failed");
-          else if (e.type === "session.execution.succeeded") send("done", "Turn finished");
-          else send("idle", "Turn interrupted");
+          if (e.type === "session.execution.started") send("working", "New turn started", "", e);
+          else if (e.type === "session.execution.failed") send("blocked", "Turn failed", "", e);
+          else if (e.type === "session.execution.succeeded") send("done", "Turn finished", "", e);
+          else send("idle", "Turn interrupted", "", e);
         }
       })().catch(() => {});
     }

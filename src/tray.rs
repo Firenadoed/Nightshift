@@ -305,7 +305,10 @@ mod win {
                 }
                 WM_TRAY => {
                     let event = (l as u32) & 0xffff;
-                    if event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK {
+                    if event == 0x405 { // NIN_BALLOONUSERCLICK
+                        *super::CLICKED.lock().unwrap()=super::LAST.lock().unwrap().clone();
+                    }
+                    if event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK || event == 0x405 {
                         if !restore_full()
                             && let Some((u, f)) = CTX.get()
                         {
@@ -378,6 +381,22 @@ mod win {
         }
     }
 
+    static WINDOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    pub fn balloon(title:&str, text:&str) {
+        let hwnd=WINDOW.load(std::sync::atomic::Ordering::Acquire) as HWND;
+        if hwnd.is_null() {return}
+        unsafe {
+            let mut n:NOTIFYICONDATAW=std::mem::zeroed();
+            n.cb_size=std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+            n.h_wnd=hwnd;n.u_id=1;
+            n.u_flags=0x10; // NIF_INFO
+            n.dw_info_flags=1;
+            for (out,c) in n.sz_info_title.iter_mut().take(63).zip(title.encode_utf16()){*out=c}
+            for (out,c) in n.sz_info.iter_mut().take(255).zip(text.encode_utf16()){*out=c}
+            Shell_NotifyIconW(1,&mut n);
+        }
+    }
+
     pub fn run_tray(url: String, open_fn: fn(&str)) {
         let _ = CTX.set((url, open_fn));
         unsafe {
@@ -442,6 +461,7 @@ mod win {
                 h_balloon_icon: null_mut(),
             };
             Shell_NotifyIconW(NIM_ADD, &mut nid);
+            WINDOW.store(hwnd as usize,std::sync::atomic::Ordering::Release);
             SetTimer(hwnd, TIMER_WATCH_MIN, 200, null());
 
             let mut msg = MSG {
@@ -464,6 +484,15 @@ mod win {
 
 #[cfg(windows)]
 pub use win::{dock_mini, restore_full, run_tray};
+
+static LAST: std::sync::Mutex<serde_json::Value> = std::sync::Mutex::new(serde_json::Value::Null);
+static CLICKED: std::sync::Mutex<serde_json::Value> = std::sync::Mutex::new(serde_json::Value::Null);
+pub fn notify(title:&str, text:&str, target:serde_json::Value) {
+    *LAST.lock().unwrap()=target;
+    #[cfg(windows)]
+    win::balloon(title,text);
+}
+pub fn take_alert()->serde_json::Value { CLICKED.lock().unwrap().take() }
 
 #[cfg(not(windows))]
 pub fn dock_mini() -> bool {

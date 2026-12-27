@@ -38,7 +38,7 @@ const demo=defaultRoster.map((d,i)=>{
   const status=['working','working','working','blocked','idle','working'][i%6]
   return {status,events:[status==='blocked'?'Waiting for review before continuing.':status==='idle'?'Paused after the last check.':tasks[i],...examples].map((text,j)=>({status:j?'working':status,text,time:Date.now()-1000*(12+i*7+93*j)}))}
 })
-const sample=false
+let sample=false
 let data={},online=false,chosen=0,scale=1,x=0,y=0,drag,defaultClubMd=''
 const seatNodes=[]
 // Seat centers and walking origins in the 520×326 council room.
@@ -221,7 +221,8 @@ function draw(){
   $('cf-1').textContent=`Floor 2 · ${floorTitle(1,mode)}`
   $('floor-tag').textContent=`Floor ${f+1}/2 · ${floorLabel} (click to switch)`
   $('recess-tag').textContent=breaks?'Recess on (click to pause)':'Recess off (click to resume)'
-  $('world').style.backgroundImage=`url(room${f}.png)`
+  $('world').style.setProperty('--room',`url(studio${f}.png)`)
+  $('world').dataset.floor=f
   // Seats are built once and updated in place so CSS animations don't reset.
   if(!seatNodes.length){
     for(let j=0;j<6;j++){
@@ -248,6 +249,7 @@ function draw(){
     const state=`${a.status}${chosen===i?' selected':''}${wandering?' wandering':''}`
     const node=seatNodes[j].node
     node.className='seat '+(j<3?'far ':'near ')+state
+    node.dataset.marker=/approval|input|permission/i.test(a.events[0]?.text||'')?'approval':'blocked'
     node.setAttribute('aria-label',`${name(i)}: ${a.status}`)
     node.title=name(i)
     seatNodes[j].name.textContent=tagName(i)
@@ -271,6 +273,7 @@ function draw(){
   <div class="bio"><b>${cast[chosen%6][0]}</b>${heights[chosen%6]?` · ${heights[chosen%6]} cm`:''}<br>${cast[chosen%6][1]}<p>${cast[chosen%6][2]}</p><button id="scene">▶ Play character scene</button></div>
   <div class="feed"><h2>${icon('camera')} Work snapshots</h2></div>`
   $('scene').disabled=!sample&&a.status!=='idle'
+  if(!sample)window.roomDesk?.(d.id)
   $('scene').textContent=`▶ ${scenes[chosen%6][queue[chosen%6][0]][0]} · Play scene`
   $('scene').onclick=()=>{
     $('agent-dialog').close()
@@ -588,7 +591,7 @@ function syncMuteUI(){
 syncMuteUI()
 alertsToggle.onchange=()=>{
   localStorage.nightshiftAlerts=alertsToggle.checked?'on':'off'
-  if(alertsToggle.checked&&'Notification'in window&&Notification.permission==='default')Notification.requestPermission().catch(()=>{})
+  window.roomAlerts?.(alertsToggle.checked)
 }
 chimeToggle.onchange=()=>{localStorage.nightshiftChime=chimeToggle.checked?'on':'off';syncMuteUI()}
 muteBtn.onclick=()=>{chimeToggle.checked=!chimeToggle.checked;localStorage.nightshiftChime=chimeToggle.checked?'on':'off';syncMuteUI();if(chimeToggle.checked)playSfx('pop')}
@@ -656,16 +659,13 @@ function checkStatusAlerts(oldData){
   const prevOpt=oldData.connections.opted_in||0,curOpt=data.connections.opted_in||0
   const prevOc=!!oldData.connections.opencode_active,curOc=!!data.connections.opencode_active
   if(curOpt>prevOpt||(!prevOc&&curOc))playSfx('join')
-  if(!alertsToggle.checked||!oldData?.office||!data?.office)return
+  if(!alertsToggle.checked||!oldData?.office||!data?.office||window.roomQuiet?.())return
   for(const d of rosterList()){
     const prev=oldData.office[d.id]?.status
     const cur=data.office[d.id]?.status
     if(prev==='working'&&(cur==='blocked'||cur==='done')){
       const msg=data.office[d.id]?.events?.[0]?.text||(cur==='blocked'?'Needs your input':'Finished task')
       playSfx(cur)
-      if('Notification'in window&&Notification.permission==='granted'&&document.hidden){
-        new Notification(`Nightshift · ${d.name} (${cur==='blocked'?'Blocked':'Done'})`,{body:msg,icon:'avatar0.png'})
-      }
     }
   }
 }
@@ -673,6 +673,23 @@ function checkStatusAlerts(oldData){
 // Club Message Board (progress.md)
 let boardPosts=[],boardThreads=[],activeThread='General',selectedThread='General',boardFilter='all',boardQuery='',boardTab='feed',lastBoardCount=-1
 const openPosts=new Set()
+const openOrders=new Map()
+function editedFiles(p){
+  return [...new Set((p.details||[]).filter(d=>d.startsWith('FILE:')&&!d.startsWith('FILE: Read '))
+    .map(d=>d.replace(/^FILE:\s*(?:Edited |Editing |Writing |Generated )?/,'').replaceAll('\\','/').trim()).filter(Boolean))]
+}
+function groupOrders(posts){
+  const groups=new Map()
+  for(const p of posts){
+    const key=JSON.stringify([p.thread,p.order_id||p.id])
+    if(!groups.has(key))groups.set(key,{key,posts:[],latest:p})
+    const group=groups.get(key)
+    group.posts.push(p)
+    if(p.kind==='order')group.root=p
+    if(p.pinned)group.pinned=true
+  }
+  return [...groups.values()]
+}
 let threadPrefs=(()=>{try{return JSON.parse(localStorage.nightshiftThreadPrefs||'{}')}catch{return {}}})()
 function saveThreadPrefs(){localStorage.nightshiftThreadPrefs=JSON.stringify(threadPrefs)}
 function isMiniThread(t){
@@ -757,9 +774,10 @@ function renderBoard(){
     b.onclick=()=>{boardFilter=key;renderBoard()}
     filters.append(b)
   }
-  makeChip('all',`All (${inThread.length})`)
+  const groups=groupOrders(inThread)
+  makeChip('all',`All (${groups.length})`)
   const seen=new Map()
-  for(const p of inThread){if(!seen.has(p.agent))seen.set(p.agent,p)}
+  for(const p of inThread){if(!seen.has(p.role))seen.set(p.role,p)}
   for(const [id,p] of seen){makeChip(id,p.role,`avatar${p.desk_index%6}.png`)}
 
   const feed=$('board-feed')
@@ -782,25 +800,23 @@ function renderBoard(){
     }
   }
   const q=boardQuery.trim().toLowerCase()
-  const baseList=q?(selectedThread==='__all__'?boardPosts:inThread).filter(p=>{
-    const hay=[p.role,p.agent,p.thread,p.body,...(p.details||[])].join(' ').toLowerCase()
-    return hay.includes(q)
-  }):inThread
-  const list=boardFilter==='all'?baseList:baseList.filter(p=>p.agent===boardFilter)
+  const matches=p=>[p.role,p.agent,p.thread,p.body,...(p.details||[]),...(p.images||[])].join(' ').toLowerCase().includes(q)
+  const list=groups.filter(g=>(!q||g.posts.some(matches))&&
+    (boardFilter==='all'||g.posts.some(p=>p.role===boardFilter)))
   if(!list.length){
-    feed.innerHTML='<div class="post-empty">No progress comments in this thread yet. Post a note below or run <b>/nightshift &lt;project&gt;</b> — everything is saved to <code>progress.md</code>.</div>'
+    feed.innerHTML=q||boardFilter!=='all'?'<div class="post-empty">No matching orders or notes.</div>':'<div class="post-empty">No orders yet. Post a note below or run <b>/nightshift &lt;project&gt;</b>.</div>'
     return
   }
   const latestByAgent=new Map()
-  for(const p of list){if(!latestByAgent.has(p.agent))latestByAgent.set(p.agent,p.id)}
+  for(const p of inThread){if(!latestByAgent.has(p.agent))latestByAgent.set(p.agent,p.id)}
   const makePostCard=p=>{
     const el=document.createElement('div')
-    const dets=Array.isArray(p.details)?p.details:[]
+    const dets=(p.details||[]).filter(d=>!d.startsWith('FILE:')&&!d.startsWith('WARN:'))
     const imgs=Array.isArray(p.images)?p.images:[]
     const hasDets=dets.length>0
-    const isOpen=hasDets&&openPosts.has(p.id)
+    const isOpen=hasDets&&(openPosts.has(p.id)||(q&&dets.some(d=>d.toLowerCase().includes(q))))
     const liveDesk=data.office?.[p.agent]
-    const dispStatus=(p.status==='working'&&(latestByAgent.get(p.agent)!==p.id||liveDesk?.status!=='working'))?'done':p.status
+    const dispStatus=(!p.order_id&&p.status==='working'&&(latestByAgent.get(p.agent)!==p.id||liveDesk?.status!=='working'))?'done':p.status
     el.className='post'+(hasDets?' has-details':'')+(isOpen?' open':'')
     if(hasDets)el.tabIndex=0
     const tbadge=selectedThread==='__all__'?`<span class="meta">#${esc(p.thread||'General')}</span>`:''
@@ -817,12 +833,32 @@ function renderBoard(){
     const footHtml=hasDets?`<div class="post-foot"><span class="post-toggle">${esc(detLabel)} ${isOpen?'▴':'▾'}</span></div><div class="post-details">${detHtml}</div>`:''
     el.innerHTML=`<div class="post-head">${avatar(p.desk_index)}<div class="post-author"><b>${esc(p.role)}</b>${tbadge}</div><div class="post-right"><button type="button" class="pin-btn${p.pinned?' on':''}" title="${p.pinned?'Unpin':'Pin to top'}">${p.pinned?'★ Pinned':'☆ Pin'}</button><span class="badge ${esc(dispStatus)}"><i></i>${esc(dispStatus)}</span><time title="${esc(formatDateTime(p.time))}">${formatShortTime(p.time)}</time></div></div><div class="post-body"></div>${mediaHtml}${footHtml}`
     el.querySelector('.post-body').textContent=p.body
+    if(p.status==='blocked')window.roomReply?.(el,p)
+    if(boardFilter===p.role)el.classList.add('member-match')
+    const chips=document.createElement('div')
+    chips.className='step-chips'
+    for(const file of editedFiles(p)){
+      const chip=document.createElement('span')
+      chip.title=file
+      chip.textContent='📄 '+file.split('/').pop()
+      chips.append(chip)
+    }
+    for(const d of (p.details||[]).filter(d=>d.startsWith('WARN:'))){
+      const warning=document.createElement('span')
+      warning.className='step-warning'
+      warning.textContent='⚠ '+d.slice(5).trim()
+      chips.append(warning)
+    }
+    if(chips.childElementCount)el.querySelector('.post-body').after(chips)
     el.querySelector('.pin-btn').onclick=async e=>{
       e.stopPropagation()
       const r=await fetch('/api/board/pin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:p.id})})
       if(r.ok)await loadBoard(true)
     }
     el.querySelectorAll('.post-media img').forEach(img=>{
+      img.tabIndex=0
+      img.setAttribute('role','button')
+      img.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();img.click()}}
       img.onclick=e=>{
         e.stopPropagation()
         $('lightbox-img').src=img.src
@@ -838,37 +874,65 @@ function renderBoard(){
         el.querySelector('.post-toggle').textContent=`${detLabel} ${nowOpen?'▴':'▾'}`
       }
       el.onclick=toggle
-      el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle()}}
+      el.onkeydown=e=>{if(e.target===el&&(e.key==='Enter'||e.key===' ')){e.preventDefault();toggle()}}
     }
     return el
   }
 
-  const pinnedList=list.filter(p=>p.pinned)
-  if(pinnedList.length){
-    const pbox=document.createElement('div')
-    pbox.className='pinned-section'
-    pbox.innerHTML='<div class="pinned-label">★ Pinned</div>'
-    for(const p of pinnedList)pbox.append(makePostCard(p))
-    feed.append(pbox)
+  function makeOrder({key,root,posts,latest,pinned}){
+    const el=document.createElement('section')
+    el.className='order-card'
+    el.dataset.order=root.order_id
+    const steps=posts.filter(p=>p!==root).reverse()
+    const files=new Set(posts.flatMap(editedFiles)).size
+    const visuals=new Set(posts.flatMap(p=>p.images||[])).size
+    const count=(n,label)=>`${n} ${label}${n===1?'':'s'}`
+    const status=root.status==='done'?'Done':root.status==='blocked'?'Blocked':'Active'
+    const thread=selectedThread==='__all__'?` · #${esc(root.thread)}`:''
+    el.innerHTML=`<button type="button" class="order-head">
+      <span class="chevron" aria-hidden="true">▸</span>${avatar(root.desk_index)}
+      <span class="order-title"><small>${pinned?'★ ':''}${esc(root.role)}${thread}</small>
+      <strong>${esc(root.body)}</strong>
+      <small>${count(steps.length,'step')} · ${count(files,'file')}${visuals?` · <span class="visual-count">🖼 ${count(visuals,'visual')}</span>`:''}</small></span>
+      <span class="order-meta"><span class="badge ${esc(root.status)}"><i></i>${status}</span>
+      <time title="${esc(formatDateTime(latest.time))}">${formatShortTime(latest.time)}</time></span>
+      </button><div class="order-steps"></div>`
+    const head=el.querySelector('.order-head'),body=el.querySelector('.order-steps')
+    if(boardFilter===root.role)head.classList.add('member-match')
+    function expand(open){
+      head.setAttribute('aria-expanded',String(open))
+      body.hidden=!open
+      if(!open||body.childElementCount)return
+      if(root.details?.length||root.images?.length||root.pinned)body.append(makePostCard(root))
+      for(const step of steps)body.append(makePostCard(step))
+      if(!body.childElementCount)body.textContent='Waiting for the first update…'
+    }
+    expand(Boolean(q||boardFilter!=='all'||(openOrders.get(key)??(status!=='Done'))))
+    head.onclick=()=>{openOrders.set(key,body.hidden);expand(body.hidden)}
+    return el
   }
-
   let lastDay=''
-  for(const p of list){
-    const dl=dayLabel(p.time)
+  for(const group of list.sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned))){
+    const p=group.latest
+    const dl=group.pinned?'★ Pinned':dayLabel(p.time)
     if(dl!==lastDay){
       lastDay=dl
       const sep=document.createElement('div')
       sep.className='day-sep';sep.textContent=dl
       feed.append(sep)
     }
-    if(isCheckInPost(p)){
+    if(group.root){
+      feed.append(makeOrder(group))
+      continue
+    }
+    if(isCheckInPost(p)&&!p.pinned){
       const slim=document.createElement('div')
       slim.className='post-slim'
       slim.innerHTML=`<img src="avatar${p.desk_index%6}.png" alt=""><span><b>${esc(p.role)}</b> ${esc(p.body)}</span><time title="${esc(formatDateTime(p.time))}">${formatShortTime(p.time)}</time>`
       feed.append(slim)
       continue
     }
-    feed.append(makePostCard(p))
+    for(const post of group.posts)feed.append(makePostCard(post))
   }
 }
 async function loadBoard(keepSelection=false){
@@ -1307,8 +1371,16 @@ $('board-copy').onclick=async()=>{
   catch{$('board-status').textContent='Select and copy from the box above.'}
 }
 $('board-clear').onclick=async()=>{
-  const r=await fetch('/api/board/clear',{method:'POST'})
-  if(r.ok){$('board-status').textContent='Cleared progress.md.';await loadBoard(false)}
+  const thread=selectedThread,all=thread==='__all__'
+  if(!confirm(`${all?'Clear all threads':`Clear this thread (#${thread})`}? This removes all its orders and notes from progress.md.`))return
+  try{
+    const r=await fetch('/api/board/clear',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(all?{}:{thread})})
+    if(!r.ok)throw Error()
+    for(const key of openOrders.keys())if(all||JSON.parse(key)[0]===thread)openOrders.delete(key)
+    boardFilter='all'
+    $('board-search').value=boardQuery=''
+    await loadBoard(true)
+  }catch{alert('Could not clear the board. Please try again.')}
 }
 
 // Zoom & pan
@@ -1371,6 +1443,7 @@ async function connector(endpoint,button){
 $('oc-connect').onclick=()=>connector('/api/connect','oc-connect')
 $('oc-disconnect').onclick=()=>connector('/api/disconnect','oc-disconnect')
 document.onkeydown=e=>{
+  if($('station').open||sample)return
   if($('settings').open||$('club-dialog').open||$('board-dialog').open)return
   if(e.key==='ArrowRight')choose(6*floor()+(chosen+1)%6,$('agent-dialog').open)
   if(e.key==='ArrowLeft')choose(6*floor()+(chosen+5)%6,$('agent-dialog').open)
@@ -1379,7 +1452,7 @@ document.onkeydown=e=>{
 // Recess is cosmetic: it never writes to the server or the signal history.
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 let breaks=localStorage.nightshiftBreaks!=='off'&&!reduced.matches
-const quietSpots=[[350,157],[367,158],[404,193],[103,185],[194,246],[444,224]]
+const quietSpots=[[350,157],[367,158],[404,193],[103,185],[194,246],[419,243]]
 const lapSpot=[355,160]
 const stages=[[317,154],[390,175],[412,217],[147,213],[242,267],[403,225]]
 const quietNames=['Napping','Reading','Scrolling','Stretching','Checking sums','Coffee break']
@@ -1560,7 +1633,7 @@ async function sync(){
       const rev=`${data.board_count||0}:${data.board_rev||0}`
       if($('board-dialog').open&&rev!==lastBoardCount){lastBoardCount=rev;loadBoard(true)}
       if(!$('chat-drawer').hidden&&(data.chat_rev||0)!==lastChatRev){lastChatRev=data.chat_rev||0;loadChat()}
-      checkStatusAlerts(old)
+      if(!sample)checkStatusAlerts(old)
       if(typeof announce==='function')announce(old)
     }
   }catch{

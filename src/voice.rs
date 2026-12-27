@@ -128,8 +128,41 @@ fn clean_clause(raw: &str) -> String {
         .join(" ")
 }
 
-fn board_candidates(raw_text: &str, status: &str) -> Vec<String> {
+pub fn transient(raw: &str) -> bool {
+    matches!(raw.trim(), "Turn failed" | "A tool reported an error" | "Turn interrupted")
+        || raw.starts_with("Command exited with code ")
+}
+
+pub fn turn_summary(details: &[String]) -> String {
+    let mut files = Vec::new();
+    for d in details {
+        if let Some(file) = d.strip_prefix("FILE: ") {
+            let file = file.strip_prefix("Edited ").or_else(|| file.strip_prefix("Generated ")).unwrap_or(file);
+            let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+            if !files.contains(&name) { files.push(name); }
+        }
+    }
+    match files.as_slice() {
+        [] if details.iter().any(|d| d.starts_with("CMD: ")) => "Finished running the requested commands.".into(),
+        [] => "Finished the request.".into(),
+        [a] => format!("Updated {a}."),
+        [a,b] => format!("Updated {a} and {b}."),
+        [a,b,..] => format!("Updated {a}, {b}, and other project files."),
+    }
+}
+
+fn board_candidates(raw_text: &str, _status: &str) -> Vec<String> {
     let t = raw_text.trim();
+    if transient(t) {
+        return vec![if t.starts_with("Turn ") {
+            "Ran into a hiccup and had to pause this step."
+        } else {
+            "A command hit an error — checking what went wrong."
+        }.into()];
+    }
+    if t.contains("file(s)") || t.contains("command(s)") || t.contains("step(s)") {
+        return vec![if t.contains("file(s)") { "Updated the project files." } else { "Finished running the commands." }.into()];
+    }
     if t == "Connected via /nightshift" {
         return vec![
             "Joined the club session and ready to get started.".to_string(),
@@ -200,47 +233,7 @@ fn board_candidates(raw_text: &str, status: &str) -> Vec<String> {
     if clean.is_empty() {
         return vec![];
     }
-    // If it already looks like a full multi-word sentence from an agent, wrap with natural lead-ins
-    if clean.len() > 42 || clean.contains('.') || clean.contains('!') || clean.contains('?') {
-        let ended = if t.ends_with(['.', '!', '?']) {
-            t.to_string()
-        } else {
-            format!("{clean}.")
-        };
-        return match status {
-            "done" => vec![
-                format!("Quick update — {ended}"),
-                format!("All set on my end: {ended}"),
-                ended,
-            ],
-            "blocked" => vec![
-                format!("Heads up, I'm stuck: {ended}"),
-                format!("Need a hand here — {ended}"),
-                ended,
-            ],
-            _ => vec![
-                format!("Update from my desk: {ended}"),
-                format!("Just checking in — {ended}"),
-                ended,
-            ],
-        };
-    }
-    match status {
-        "done" => vec![
-            format!("Finished \"{clean}\"."),
-            format!("Wrapped up {clean}."),
-            format!("Done with {clean}."),
-        ],
-        "blocked" => vec![
-            format!("Hit a snag on \"{clean}\"."),
-            format!("Paused — blocked on {clean}."),
-        ],
-        _ => vec![
-            format!("Working on \"{clean}\" right now."),
-            format!("Focused on {clean}."),
-            format!("Currently handling \"{clean}\"."),
-        ],
-    }
+    vec![if t.ends_with(['.', '!', '?']) { t.into() } else { format!("{t}.") }]
 }
 
 pub fn fallback_board_note(raw_text: &str, status: &str) -> String {
@@ -250,12 +243,18 @@ pub fn fallback_board_note(raw_text: &str, status: &str) -> String {
         .unwrap_or_else(|| raw_text.trim().to_string())
 }
 
-pub fn phrase_board_post(seat: usize, role: &str, raw_text: &str, status: &str) -> Option<String> {
+pub fn phrase_board_post(seat: usize, role: &str, raw_text: &str, status: &str, details: &[String], fallback: &str) -> Option<String> {
     let _guard = WORKER.try_lock().ok()?;
     let dir = folder()?;
     let (persona, _) = VOICES.get(seat % VOICES.len())?;
-    let candidates = board_candidates(raw_text, status);
-    if candidates.len() < 2 {
+    let rewrite = raw_text.starts_with("Goal: ");
+    let candidates = if rewrite {
+        vec![fallback.to_owned()]
+    } else {
+        board_candidates(raw_text, status)
+    };
+    let context: String = format!("{raw_text}\n{}", details.join(", ")).chars().take(700).collect();
+    if !rewrite && candidates.len() < 2 {
         return candidates.into_iter().next();
     }
     // Keep non-ASCII text intact via fallback (Windows llama-cli grammar is ASCII-only)
@@ -270,9 +269,14 @@ pub fn phrase_board_post(seat: usize, role: &str, raw_text: &str, status: &str) 
         .map(|s| serde_json::json!(s).to_string())
         .collect::<Vec<_>>()
         .join(" | ");
-    let grammar = format!("root ::= ({grammar_opts})");
+    let grammar = if rewrite {
+        // Allow the model to describe the goal, but only accept a short sentence.
+        r#"root ::= [A-Z] [a-zA-Z0-9 ,.'/_-]{8,155} ".""#.to_string()
+    } else {
+        format!("root ::= ({grammar_opts})")
+    };
     let prompt = format!(
-        "<|im_start|>system\nYou are {persona}, acting as {role} in the clubroom. Write a natural, conversational status update for the club message board.<|im_end|>\n<|im_start|>user\nStatus: {status}\nUpdate: {raw_text}<|im_end|>\n<|im_start|>assistant\n"
+        "<|im_start|>system\nYou are {persona}, acting as {role} in the clubroom. Rewrite the goal and tool metadata as one plain-English outcome. Keep the file names. Never claim checks passed without evidence.<|im_end|>\n<|im_start|>user\nStatus: {status}\nWork: {context}\nDraft: {fallback}<|im_end|>\n<|im_start|>assistant\n"
     );
     let mut cmd = Command::new(dir.join("llama-cli.exe"));
     #[cfg(windows)]
@@ -308,6 +312,20 @@ pub fn phrase_board_post(seat: usize, role: &str, raw_text: &str, status: &str) 
     }
     let output = String::from_utf8(child.wait_with_output().ok()?.stdout).ok()?;
     let line = output.trim().trim_end_matches("[end of text]").trim();
+    if rewrite {
+        let lower = line.to_ascii_lowercase();
+        let named_files = fallback.split_whitespace().map(|s| s.trim_end_matches([',','.']))
+            .filter(|word| word.contains('.'));
+        if line.len() > 160 || !line.ends_with('.') || line.contains('\n')
+            || ["goal:", "file:", "cmd:", "passed", "verified", "successfully", "error code"]
+                .iter().any(|word| lower.contains(word))
+            || !named_files.into_iter().all(|file| line.contains(file))
+            || !context.split_whitespace().any(|w| w.len() > 4 && lower.contains(&w.to_ascii_lowercase()))
+        {
+            return None;
+        }
+        return Some(line.to_owned());
+    }
     candidates.into_iter().find(|c| c == line)
 }
 

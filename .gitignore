@@ -1,6 +1,7 @@
 .tools/
 /voice/
 /prod.md
+/*_PLAN.md
 /dev.cmd
 /prepare.ps1
 /guard.ps1

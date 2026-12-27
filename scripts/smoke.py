@@ -9,7 +9,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     club=Path(tmp)/'club.md'
     prog=Path(tmp)/'progress.md'
     bin_path=os.environ.get('NIGHTSHIFT_BIN') or ('target/release/nightshift.exe' if Path('target/release/nightshift.exe').exists() else 'Nightshift.exe')
-    server=subprocess.Popen([bin_path,'--no-open'],env=dict(os.environ,NIGHTSHIFT_BRAIN=tmp,NIGHTSHIFT_CLUB=str(club),NIGHTSHIFT_PROGRESS=str(prog),NIGHTSHIFT_PORT='5176'))
+    server=subprocess.Popen([bin_path,'--no-open'],env=dict(os.environ,USERPROFILE=tmp,XDG_CONFIG_HOME=tmp,NIGHTSHIFT_BRAIN=tmp,NIGHTSHIFT_CLUB=str(club),NIGHTSHIFT_PROGRESS=str(prog),NIGHTSHIFT_PORT='5176'))
     try:
         browser=pw.chromium.launch(channel='msedge')
         t=browser.new_page(viewport={'width':1366,'height':768})
@@ -83,7 +83,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         assert first_post.locator('.post-media img').count()==1
         # Click post header to expand file & command insights, then test image lightbox
         first_post.locator('.post-head').click()
-        assert 'notes/rrl.md' in first_post.locator('.post-details').inner_text()
+        assert first_post.locator('.step-chips span').first.get_attribute('title')=='notes/rrl.md'
         assert 'python fetch_papers.py' in first_post.locator('.post-details').inner_text()
         first_post.locator('.post-media img').click()
         assert t.locator('#img-lightbox').evaluate('el=>el.open')
