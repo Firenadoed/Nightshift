@@ -19,11 +19,11 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     browser = pw.chromium.launch(channel='msedge')
     try:
         page = browser.new_page(viewport={'width':1366,'height':768})
-        page.route('**/*',lambda route:route.continue_())
         page.set_default_timeout(15000)
         errors=[]
         page.on('pageerror', lambda e: errors.append(str(e)))
-        page.goto(url,wait_until='domcontentloaded',timeout=30000)
+        page.goto(url,wait_until='commit',timeout=30000)
+        page.wait_for_function("typeof data !== 'undefined' && data.roster?.length && typeof roomQuiet==='function'")
         def post(route, **data):
             r=page.request.post(url+'/api/'+route,data=data)
             assert r.ok, (route,r.status,r.text())
@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         assert get('room/overview')['muted'] and page.evaluate('roomQuiet()')
         for p in (a,b):
             post('projects/add',path=str(p))
-        page.reload()
+        page.reload(wait_until='commit')
         page.wait_for_selector('#notifications-btn[aria-pressed=true]:enabled')
         assert page.locator('#mute-btn').get_attribute('aria-pressed')=='false'
         bell.click()

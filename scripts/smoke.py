@@ -13,11 +13,10 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     try:
         browser=pw.chromium.launch(channel='msedge')
         t=browser.new_page(viewport={'width':1366,'height':768})
-        t.route('**/*',lambda route:route.continue_())
         errors=[]
         t.on('pageerror',lambda e:errors.append(str(e)))
-        t.goto('http://127.0.0.1:5176/',wait_until='domcontentloaded')
-        t.wait_for_function("data.connections?.folders===1")
+        t.goto('http://127.0.0.1:5176/',wait_until='commit')
+        t.wait_for_function("typeof data !== 'undefined' && data.connections?.folders===1 && typeof roomQuiet==='function'")
         assert t.evaluate('data.club_mode')=='coding'
         assert t.evaluate('data.office.lead.events.length')==0
         # Normal activity without /nightshift must NOT auto-connect
@@ -28,8 +27,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         # A speech bubble alone used to pass the scene check when Ume's PNG failed.
         offline=browser.new_page()
         offline.route('**/antics1.png',lambda route:route.abort())
-        offline.goto('http://127.0.0.1:5176/')
-        offline.wait_for_function('online && sheets.get("recess.png")?.naturalWidth')
+        offline.goto('http://127.0.0.1:5176/',wait_until='commit')
+        offline.wait_for_function('typeof online !== "undefined" && online && sheets.get("recess.png")?.naturalWidth')
         offline.context.set_offline(True)
         offline.locator('.quiet[data-member="1"]').click()
         offline.click('#scene')

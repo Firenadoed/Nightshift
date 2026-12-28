@@ -4,6 +4,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing tag to restage after a test or workflow fix (optional)"
+        type: string
+        required: false
 
 permissions:
   contents: write
@@ -13,6 +18,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install NSIS
         shell: pwsh
@@ -28,9 +35,21 @@ jobs:
           python-version: "3.13"
       - name: Verify release inputs
         shell: pwsh
+        env:
+          REQUESTED_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw "Tag does not match version" }
+          if ($env:REQUESTED_RELEASE_TAG) {
+            if ($env:REQUESTED_RELEASE_TAG -ne "v$version") { throw "Requested tag does not match version" }
+            $tag = "refs/tags/$env:REQUESTED_RELEASE_TAG"
+            git merge-base --is-ancestor $tag HEAD
+            if ($LASTEXITCODE) { throw "Requested tag must be an ancestor of this checkout" }
+            $changed = git diff --name-only $tag HEAD
+            if ($LASTEXITCODE -or ($changed | Where-Object { $_ -notin '.github/workflows/release.yml','scripts/smoke.py','scripts/studio_smoke.py' })) {
+              throw "Build inputs differ from the requested tag; create a new version"
+            }
+          }
           cargo test --locked
           if ($LASTEXITCODE) { throw "Rust tests failed" }
           node scripts/connector_test.mjs
@@ -74,9 +93,10 @@ jobs:
             dist/SHA256SUMS.txt
 
       - name: Stage release for signing and rights review
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
           draft: true
           generate_release_notes: true
           files: |
