@@ -56,33 +56,6 @@ fn recover_snapshot(raw: &[u8]) -> Vec<Value> {
     rows
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn damaged_snapshot_keeps_whole_events_before_and_after_damage() {
-        let raw = br#"[{"type":"signal","message":"{ok}"},bad,{"type":"check","cases":[{"name":"A"}]}, {"type":"post""#;
-        let rows = recover_snapshot(raw);
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0]["message"], "{ok}");
-        assert_eq!(rows[1]["cases"][0]["name"], "A");
-    }
-
-    #[test]
-    fn assertion_failure_overrides_pass_and_masks_sensitive_details() {
-        let report = json!({"state":"passed","cases":[{"status":"passed","assertions":[
-            {"status":"failed","expected":false,"actual":true,"error":"token=hidden"}
-        ]}]});
-        let row = result_row(&report, 0, &mut 1000);
-        assert_eq!(row["status"], "failed");
-        assert_eq!(row["cases"][0]["status"], "failed");
-        assert_eq!(row["cases"][0]["assertions"][0]["expected"], "false");
-        assert!(!row.to_string().contains("hidden"));
-        assert_eq!(result_row(&report, 0, &mut 1)["status"], "unknown");
-    }
-}
-
 fn journal_file(root: &Path, name: &str) -> std::io::Result<Vec<Value>> {
     let path = root.join(name);
     if root.is_symlink() || path.is_symlink() {
@@ -811,5 +784,32 @@ pub fn respond(mut r: Request, state: &State) {
     match result {
         Ok(v) => respond_json(r, 200, v),
         Err(e) => respond_json(r, 400, json!({"error":e})),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn damaged_snapshot_keeps_whole_events_before_and_after_damage() {
+        let raw = br#"[{"type":"signal","message":"{ok}"},bad,{"type":"check","cases":[{"name":"A"}]}, {"type":"post""#;
+        let rows = recover_snapshot(raw);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["message"], "{ok}");
+        assert_eq!(rows[1]["cases"][0]["name"], "A");
+    }
+
+    #[test]
+    fn assertion_failure_overrides_pass_and_masks_sensitive_details() {
+        let report = json!({"state":"passed","cases":[{"status":"passed","assertions":[
+            {"status":"failed","expected":false,"actual":true,"error":"token=hidden"}
+        ]}]});
+        let row = result_row(&report, 0, &mut 1000);
+        assert_eq!(row["status"], "failed");
+        assert_eq!(row["cases"][0]["status"], "failed");
+        assert_eq!(row["cases"][0]["assertions"][0]["expected"], "false");
+        assert!(!row.to_string().contains("hidden"));
+        assert_eq!(result_row(&report, 0, &mut 1)["status"], "unknown");
     }
 }
