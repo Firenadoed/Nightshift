@@ -2,7 +2,9 @@ const $=id=>document.getElementById(id)
 const icons={
   camera:'M3 7h4l2-3h6l2 3h4v13H3ZM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
   volOn:'M11 5 6 9H3v6h3l5 4ZM15.5 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12',
-  volOff:'M11 5 6 9H3v6h3l5 4ZM22 9l-6 6M16 9l6 6'
+  volOff:'M11 5 6 9H3v6h3l5 4ZM22 9l-6 6M16 9l6 6',
+  bell:'M6 9a6 6 0 0 1 12 0v4l2 4H4l2-4ZM10 20q2 3 4 0M12 2v1',
+  bellOff:'M3 3l18 18M6 7v6l-2 4h13M9 4a6 6 0 0 1 9 5v4M10 20q2 3 4 0'
 }
 const icon=name=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" width="17" height="17" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[name]}"/></svg>`
 const defaultRoster=[
@@ -20,6 +22,8 @@ const defaultRoster=[
   {id:'archive',name:'Archivist',job:'Organizes notes, BibTeX citations, and experiment artifacts'}
 ]
 const rosterList=()=>Array.isArray(data.roster)&&data.roster.length?data.roster:defaultRoster
+const reservedDesk=d=>!!(d.model||['flash','pro'].includes(d.ag_model)||['job only','read only'].includes(d.scope))
+const deskModels=d=>`OpenCode: ${d.model||'Inherit'} · Antigravity: ${{flash:'Flash',pro:'Pro'}[d.ag_model]||'Inherit'}`
 const desk=i=>rosterList()[i]||defaultRoster[i]||{id:`desk${i+1}`,name:`Desk ${i+1}`,job:''}
 const cast=[
   ['Komaro Michinoku','General affairs','Sleepy, earnest and brilliant at math. Saves half her anpan for Ume.',32,560],
@@ -31,7 +35,16 @@ const cast=[
 ]
 // ABEMA character profiles. No verified measurement for the adviser.
 const heights=[131,175,148,160,167,null]
-const stature=j=>(heights[j]??160)/160
+const midnightCast=[
+  ['Bocchi','Hitori Gotoh · Lead guitar','Practices quietly on the sofa. Ask for a solo and she might hide behind her sleeves.',19],
+  ['Ryo','Ryo Yamada · Bass','Checks the bass line by ear. She insists the server fan is a little sharp.',23],
+  ['Kita','Ikuyo Kita · Vocals and rhythm guitar','Turns mic checks into mini concerts and gets everyone together for photos.',22],
+  ['Nijika','Nijika Ijichi · Drums','Keeps rehearsal moving with a pair of sticks and an enthusiastic count-in.',20],
+  ['Aoba','Aoba Suzukaze · Character artist','Sketches new characters between rehearsals, always in her favorite blue slippers.',18],
+  ['Mei','Vocals · Researcher','Writes lyrics until dawn with a mug of coffee and the club’s black cat.',28]
+]
+const character=i=>i>=6?midnightCast[i%6]:cast[i%6]
+const stature=j=>floor()?[1,.97,.95,1.01,.95,.99][j]:(heights[j]??160)/160
 const tasks=['Coordinate the ablation study plan','Search 2024–2026 papers on RAG faithfulness','Run baseline vs proposed benchmark','Verify test split for data leakage','Review methodology for confounders','Plot accuracy vs latency curve','Draft evaluation protocol','Clean and deduplicate corpus','Compute bootstrap confidence intervals','Draft RRL comparison table','Pin Python environment requirements','Export BibTeX citations']
 const examples=['Reviewed the current findings.','Checking the next step against the club roster.','Opened the workspace and loaded the task.']
 const demo=defaultRoster.map((d,i)=>{
@@ -51,11 +64,16 @@ const floor=()=>Math.floor(chosen/6)
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const trim=(s,n)=>s.length>n?s.slice(0,n-1)+'…':s
 const agent=i=>sample?demo[i]:data.office?.[desk(i).id]||{status:'idle',events:[]}
-const shortName=i=>cast[i%6][0].split(' ')[i%6===5?1:0]
+const statusLabels={
+  idle:'Idle',working:'Working',blocked:'Blocked',limited:'Usage limit',
+  disconnected:'Disconnected',failed:'Failed',interrupted:'Interrupted',done:'Done',note:'Note'
+}
+const statusLabel=status=>Object.hasOwn(statusLabels,status)?statusLabels[status]:'Unknown'
+const shortName=i=>i>=6?character(i)[0]:cast[i%6][0].split(' ')[i%6===5?1:0]
 const name=i=>sample?shortName(i):(agent(i).label||desk(i).name)
-const tagName=i=>trim(name(i),18)
+const tagName=i=>trim(i>=6?shortName(i):name(i),18)
 const pad=n=>String(n).padStart(2,'0')
-const avatar=i=>`<img class="portrait" src="avatar${i%6}.png" alt="">`
+const avatar=i=>`<img class="portrait" src="avatar${i%12}.png" alt="">`
 for(let k=0;k<6;k++){const img=new Image();img.src=`avatar${k}.png`}
 const format=t=>new Date(t).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',second:'2-digit'})
 const formatShortTime=t=>new Date(t).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})
@@ -163,7 +181,7 @@ $('voice-test').onclick=async()=>{
   out.textContent='Preparing sample…'
   const line=await phrase(j,{goal:'Literature review',method:'looking through research papers'},'sample')
   if(line)memory.set('sample',{line})
-  out.textContent=`${line?'SmolLM2':'Template'} · ${shortName(j)}: ${line||'I’m working on “Literature review” by looking through research papers.'}`
+  out.textContent=`${line?'SmolLM2':'Template'} · ${shortName(chosen)}: ${line||'I’m working on “Literature review” by looking through research papers.'}`
   button.disabled=false
 }
 talk.checked=localStorage.nightshiftTalk!=='off'
@@ -175,7 +193,7 @@ talk.onchange=()=>{
   if(!talk.checked)speech.remove()
 }
 async function announce(old){
-  if(!talk.checked||sample||document.hidden||!old.office)return
+  if(!talk.checked||sample||document.hidden||motionPausedAt!==null||!old.office)return
   const now=Date.now()
   for(let j=0;j<6;j++){
     const i=floor()*6+j,a=agent(i),latest=a.events[0]
@@ -187,9 +205,9 @@ async function announce(old){
     const useModel=now-(memory.get(key)?.time||0)>=30000
     const generated=useModel?await phrase(j,facts,key):''
     if(useModel)memory.set(key,{time:now,line:generated})
-    if(!talk.checked||sample||document.hidden||!online||lastSpoken!==now||
+    if(!talk.checked||sample||document.hidden||motionPausedAt!==null||!online||lastSpoken!==now||
        Math.floor(i/6)!==floor()||desk(i).id!==key||workLine(agent(i))!==line) return
-    speech.textContent=shortName(j)+': '+(voice.checked&&generated||line)
+    speech.textContent=shortName(i)+': '+(voice.checked&&generated||line)
     speech.dataset.desk=key
     seatNodes[j].node.append(speech)
     clearTimeout(speechTimer)
@@ -202,11 +220,14 @@ function choose(i,openDetails=false){
   if(floor()!==Math.floor(i/6))zoom(1,true)
   chosen=i
   draw()
-  if(openDetails&&!$('agent-dialog').open)$('agent-dialog').showModal()
+  if(openDetails&&!$('agent-dialog').open){
+    renderDetails()
+    $('agent-dialog').showModal()
+  }
 }
 
 const activeMode=()=>data.club_mode==='coding'?'coding':'research'
-const floorTitle=(f,mode=activeMode())=>mode==='coding'?(f?'Engineering annex':'Code club'):(f?'Lab annex':'Research club')
+const floorTitle=(f,mode=activeMode())=>f?'Midnight Studio':mode==='coding'?'Code club':'Research club'
 
 function draw(){
   const f=floor(),mode=activeMode()
@@ -219,9 +240,9 @@ function draw(){
   $('cm-coding').classList.toggle('on',mode==='coding')
   $('cf-0').textContent=`Floor 1 · ${floorTitle(0,mode)}`
   $('cf-1').textContent=`Floor 2 · ${floorTitle(1,mode)}`
-  $('floor-tag').textContent=`Floor ${f+1}/2 · ${floorLabel} (click to switch)`
-  $('recess-tag').textContent=breaks?'Recess on (click to pause)':'Recess off (click to resume)'
-  $('world').style.setProperty('--room',`url(studio${f}.png)`)
+  $('floor-tag').textContent=`Floor ${f+1} → ${2-f}`
+  $('recess-tag').textContent=breaks?'Pause recess':'Start recess'
+  $('world').style.setProperty('--room',f?'url(midnight-studio.png)':'url(studio0.png)')
   $('world').dataset.floor=f
   // Seats are built once and updated in place so CSS animations don't reset.
   if(!seatNodes.length){
@@ -248,10 +269,12 @@ function draw(){
     const wandering=resting[j].isConnected||trips.some(t=>t.id===i)
     const state=`${a.status}${chosen===i?' selected':''}${wandering?' wandering':''}`
     const node=seatNodes[j].node
+    node.style.setProperty('--stature',stature(j))
     node.className='seat '+(j<3?'far ':'near ')+state
     node.dataset.marker=/approval|input|permission/i.test(a.events[0]?.text||'')?'approval':'blocked'
-    node.setAttribute('aria-label',`${name(i)}: ${a.status}`)
-    node.title=name(i)
+    const title=f?`${shortName(i)} · ${name(i)}`:name(i)
+    node.title=`${title}: ${statusLabel(a.status)}`
+    node.setAttribute('aria-label',node.title)
     seatNodes[j].name.textContent=tagName(i)
     if(a.status==='working'){
       const raw=a.events[0]?.text||'Working'
@@ -259,22 +282,35 @@ function draw(){
     }
     count+=Number(a.status==='working')
   }
-  $('count').textContent=`${floorLabel} · ${count}/6 working`
-  const bc=data.board_count||0
+  const remote=Array.from({length:6},(_,j)=>agent((1-f)*6+j)).filter(a=>a.status==='blocked').length
+  $('count').textContent=`${floorLabel} · F${f+1} ${count}/6 working${remote?` · F${2-f}: ${remote} blocked`:''}`
+  const bc=data.board_items??data.board_count??0
   $('board-count').textContent=String(bc)
-  $('board-tag').textContent=bc?`Club Board (${bc} ${bc===1?'post':'posts'})`:'Club Board (progress.md)'
+  $('board-tag').textContent='Club Board'
 
-  const a=agent(chosen),ev=a.events,d=desk(chosen)
+  if($('agent-dialog').open)renderDetails()
+  drawConnections()
+  scheduleMotion()
+}
+
+let detailsKey
+function renderDetails(){
+  const a=agent(chosen),ev=a.events,d=desk(chosen),scene=queue[chosen][0]
+  const key=JSON.stringify([chosen,sample,a,d,scene])
+  if(key===detailsKey)return
+  detailsKey=key
   const sub=!sample&&a.label&&a.label!==d.name?` · ${d.name}`:` · ${d.id}`
-  $('details').innerHTML=`<div class="profile">${avatar(chosen)}<div><h3>${esc(name(chosen))}</h3><div class="row"><span class="badge ${a.status}"><i></i>${a.status}</span><span class="meta">Desk ${pad(chosen+1)}${esc(sub)}</span></div></div></div>
+  const work=sample?'':workLine(a)
+  $('details').innerHTML=`<div class="profile">${avatar(chosen)}<div><h3>${esc(name(chosen))}</h3><div class="row"><span class="badge ${esc(a.status)}"><i></i>${statusLabel(a.status)}</span><span class="meta">Desk ${pad(chosen+1)}${esc(sub)}</span></div></div></div>
   ${d.job?`<h4>CLUB JOB</h4><p class="job-line">${esc(d.job)}</p>`:''}
+  ${reservedDesk(d)?`<p class="job-line">${d.scope==='read only'?'Read only':'Job only'} · ${esc(deskModels(d))}</p>`:''}
   <h4>${sample?'ASSIGNMENT':'LATEST SIGNAL'}</h4><p id="task"></p>
-  ${!sample&&workLine(a)?`<p class="work-line">${shortName(chosen)}: ${esc(workLine(a))}</p>`:''}
-  <div class="bio"><b>${cast[chosen%6][0]}</b>${heights[chosen%6]?` · ${heights[chosen%6]} cm`:''}<br>${cast[chosen%6][1]}<p>${cast[chosen%6][2]}</p><button id="scene">▶ Play character scene</button></div>
+  ${work?`<p class="work-line">${shortName(chosen)}: ${esc(work)}</p>`:''}
+  <div class="bio"><b>${character(chosen)[0]}</b>${heights[chosen]?` · ${heights[chosen]} cm`:''}<br>${character(chosen)[1]}<p>${character(chosen)[2]}</p><button id="scene">▶ Play character scene</button></div>
   <div class="feed"><h2>${icon('camera')} Work snapshots</h2></div>`
   $('scene').disabled=!sample&&a.status!=='idle'
   if(!sample)window.roomDesk?.(d.id)
-  $('scene').textContent=`▶ ${scenes[chosen%6][queue[chosen%6][0]][0]} · Play scene`
+  $('scene').textContent=`▶ ${sceneSets[chosen][scene][0]} · Play scene`
   $('scene').onclick=()=>{
     $('agent-dialog').close()
     trips.forEach(stopTrip);trips=[]
@@ -289,17 +325,22 @@ function draw(){
   for(const e of ev){
     const item=document.createElement('div')
     item.className='item '+e.status
-    item.innerHTML=`<i></i><div class="row">${e.status}<time>${format(e.time)}</time></div><p></p>`
+    item.innerHTML=`<i></i><div class="row">${statusLabel(e.status)}<time>${format(e.time)}</time></div><p></p>`
     item.lastChild.textContent=e.text;$('details').append(item)
   }
 
+}
+
+function drawConnections(){
   const opted=data.connections?.opted_in||0
   const ocActive=!!data.connections?.opencode_active
   const apiActive=!!data.connections?.api_active
   const plugin=!!data.connections?.plugin
   const activeNames=[opted?'Antigravity':'',ocActive?'OpenCode':'',apiActive?'API':''].filter(Boolean)
   const connState=sample?'#bba5ff':!online?'#ffb363':activeNames.length?'#63e7bc':'#a894ff'
-  $('signal').textContent=sample?'Demo · Connections':!online?'Offline · Connections':activeNames.length?activeNames.join(' + '):'Connections'
+  $('signal').textContent=sample?'Demo · Connections':!online?'Offline · Connections':data.connections?.storage_error?'Save failed':activeNames.length?activeNames.join(' + '):'Connect a tool'
+  const receipt=data.connections?.last_receipt
+  $('receipt').textContent=data.connections?.storage_error||`${data.project==='global'?'Global · opt in each conversation':'Project · matching folders connect automatically'} · ${receipt?'Last receipt '+new Date(receipt).toLocaleTimeString():'No receipt yet'} · ${data.connections?.ignored||0} ignored`
   $('obj-connect').style.setProperty('--state',connState)
 
   const sk=data.connections?.skills||{}
@@ -336,7 +377,7 @@ function draw(){
     chip.className='session-chip'
     chip.innerHTML=`<span>Antigravity · #${esc(s.thread||'General')}</span><button type="button" title="Detach this chat">× Detach</button>`
     chip.querySelector('button').onclick=async()=>{
-      await fetch('/api/session/detach',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:s.id})})
+      await fetch('/api/session/detach',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({harness:'antigravity',session:s.id,project:data.project})})
     }
     sc.append(chip)
   }
@@ -376,14 +417,14 @@ function parseClubTable(md){
     const name=nameRaw.replace(/^\*+|\*+$/g,'').trim()
     if(!name||seen.has(id))continue
     seen.add(id)
-    out.push({id,name,keywords:kwRaw.split(',').map(k=>k.replace(/`/g,'').trim()).filter(Boolean),job:jobRaw.trim()})
+    out.push({id,name,keywords:kwRaw.split(',').map(k=>k.replace(/`/g,'').trim()).filter(Boolean),job:jobRaw.trim(),model:(cells[5]||'').replace(/`/g,''),scope:(cells[6]||'').toLowerCase(),ag_model:(cells[7]||'inherit').replace(/`/g,'').toLowerCase()})
     if(out.length>=12)break
   }
   return out.length?out:defaultRoster.map(d=>({id:d.id,name:d.name,keywords:[d.id],job:d.job}))
 }
 function buildClubMd(list,baseMd){
-  const rows=list.map((d,i)=>`| ${pad(i+1)} | \`${slugId(d.id,i)}\` | ${cleanCell(d.name)||`Desk ${i+1}`} | ${cleanCell((d.keywords||[]).join(', '))} | ${cleanCell(d.job)} |`)
-  const table=['| Desk | ID | Name | Keywords | Job |','| :--- | :--- | :--- | :--- | :--- |',...rows].join('\n')
+  const rows=list.map((d,i)=>`| ${pad(i+1)} | \`${slugId(d.id,i)}\` | ${cleanCell(d.name)||`Desk ${i+1}`} | ${cleanCell((d.keywords||[]).join(', '))} | ${cleanCell(d.job)} | ${cleanCell(d.model)} | ${d.scope==='read only'?'Read only':reservedDesk(d)?'Job only':'Flexible'} | ${cleanCell(d.ag_model)||'inherit'} |`)
+  const table=['| Desk | ID | Name | Keywords | Job | OpenCode model | Scope | Antigravity |','| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |',...rows].join('\n')
   const src=String(baseMd||defaultClubMd||'')
   const lines=src.split(/\r?\n/)
   const first=lines.findIndex(l=>l.trim().startsWith('|'))
@@ -394,6 +435,25 @@ function buildClubMd(list,baseMd){
   }
   return `---\nname: nightshift\ndescription: Connect this session to the Nightshift Research Club and delegate tasks across the club roster.\n---\n\n# Nightshift Research Club\n\n## Club Roster\n\n${table}\n`
 }
+let rolePresets={},beforePreset
+function applyRoles(assignments){
+  beforePreset=structuredClone(clubDraft)
+  $('club-undo').hidden=false
+  for(const [idx,role] of assignments){
+    // Desk IDs keep board history and queued assignments attached to the character.
+    clubDraft[idx]={...role,keywords:[...role.keywords],id:clubDraft[idx]?.id||role.id}
+  }
+  renderClubCards()
+  $('club-status').textContent=assignments.length===1?`${assignments[0][1].name} applied. Save to sync.`:'Both floors filled. Review the 11 roles before saving.'
+}
+$('club-team').onclick=()=>applyRoles(rolePresets[activeMode()].slice(0,11).map((role,i)=>[i+1,role]))
+$('club-undo').onclick=()=>{
+  clubDraft=beforePreset
+  $('club-undo').hidden=true
+  if(clubMode==='raw')$('club-md').value=buildClubMd(clubDraft,$('club-md').value)
+  renderClubCards()
+  $('club-status').textContent='Restored previous roster draft.'
+}
 function renderClubCards(){
   $('cf-0').classList.toggle('on',clubFloor===0)
   $('cf-1').classList.toggle('on',clubFloor===1)
@@ -402,18 +462,90 @@ function renderClubCards(){
   const start=clubFloor*6
   for(let j=0;j<6;j++){
     const idx=start+j
-    const d=clubDraft[idx]||{id:`desk${idx+1}`,name:`Desk ${idx+1}`,keywords:[],job:''}
+    const d=clubDraft[idx]??={id:`desk${idx+1}`,name:`Desk ${idx+1}`,keywords:[],job:''}
     const card=document.createElement('div')
     card.className='member-card'
-    card.innerHTML=`<div class="member-head">${avatar(idx)}<div><div class="desk-num">DESK ${pad(idx+1)}${idx===0?' · MAIN SESSION':''}</div><div class="meta">${esc(cast[j][0])}</div></div></div>
-      <div class="field"><label>Role name</label><input class="in-name" type="text" value="${esc(d.name)}" placeholder="e.g. RRL Searcher"></div>
-      <div class="field"><label>Job / Responsibilities</label><input class="in-job" type="text" value="${esc(d.job)}" placeholder="What this member does"></div>
+    card.innerHTML=`<div class="member-head">${avatar(idx)}<div><div class="desk-num">DESK ${pad(idx+1)}${idx===0?' · MAIN SESSION':''}</div><div class="meta">${esc(character(idx)[0])}</div></div></div>
+      <div class="field"><label for="name-${idx}">Role name</label><input id="name-${idx}" class="in-name" type="text" value="${esc(d.name)}" placeholder="e.g. RRL Searcher"></div>
+      <div class="field"><label for="job-${idx}">Job / Responsibilities</label><textarea id="job-${idx}" rows="2" class="in-job" placeholder="What this member does">${esc(d.job)}</textarea></div>
+      ${idx?`<div class="profile-grid">
+        <div class="field"><label for="scope-${idx}">Assignment</label><select id="scope-${idx}" class="in-scope"><option value="flexible">Flexible</option><option value="job only">Job only</option><option value="read only">Read only</option></select></div>
+        <div class="field"><label for="ag-${idx}">Antigravity tier</label><select id="ag-${idx}" class="in-ag"><option value="inherit">Inherit</option><option value="flash">Flash</option><option value="pro">Pro</option></select></div>
+        <div class="field" style="grid-column:1/-1"><label for="model-${idx}">OpenCode model</label>
+          <select id="model-${idx}" class="in-model"></select>
+          <input class="custom-model" aria-label="Custom OpenCode model ID" placeholder="provider/model or provider/model#variant" autocomplete="off" spellcheck="false" hidden>
+        </div>
+      </div>`:'<span class="club-hint">Set the lead model in your main chat.</span>'}
       <details class="adv"><summary>Advanced (ID &amp; keywords)</summary><div class="adv-grid">
-        <div class="field"><label>Desk ID</label><input class="in-id" type="text" value="${esc(d.id)}"></div>
-        <div class="field"><label>Match keywords</label><input class="in-kw" type="text" value="${esc((d.keywords||[]).join(', '))}" placeholder="comma, separated"></div>
+        <div class="field"><label for="desk-id-${idx}">Desk ID</label><input id="desk-id-${idx}" class="in-id" type="text" value="${esc(d.id)}"></div>
+        <div class="field"><label for="keywords-${idx}">Match keywords</label><input id="keywords-${idx}" class="in-kw" type="text" value="${esc((d.keywords||[]).join(', '))}" placeholder="comma, separated"></div>
       </div></details>`
     card.querySelector('.in-name').oninput=e=>{clubDraft[idx].name=e.target.value}
-    card.querySelector('.in-job').oninput=e=>{clubDraft[idx].job=e.target.value}
+    card.querySelector('.in-job').oninput=e=>{clubDraft[idx].job=e.target.value.replace(/[\r\n]+/g,' ')}
+    if(idx){
+      const scope=card.querySelector('.in-scope'),model=card.querySelector('.in-model')
+      const custom=card.querySelector('.custom-model')
+      model.append($('club-models').content.cloneNode(true))
+      const known=new Set([...model.options].map(o=>o.value))
+      const extra=(data.connections?.models||[]).filter(id=>!known.has(id))
+      if(extra.length){
+        const group=document.createElement('optgroup')
+        group.label='More from OpenCode'
+        for(const id of new Set(extra))group.append(new Option(id,id))
+        model.insertBefore(group,model.lastElementChild)
+      }
+      model.value=d.model||''
+      if(model.selectedIndex<0){
+        model.value='custom'
+        custom.hidden=false
+        custom.value=d.model
+      }
+      const ag=card.querySelector('.in-ag')
+      ag.value=d.ag_model||'inherit'
+      scope.value=d.scope==='read only'?'read only':reservedDesk(d)?'job only':'flexible'
+      ag.onchange=()=>{
+        d.ag_model=ag.value
+        if(ag.value!=='inherit'&&scope.value==='flexible')scope.value=d.scope='job only'
+      }
+      scope.onchange=()=>{
+        d.scope=scope.value
+        if(d.scope==='flexible'){
+          model.value=custom.value=d.model=''
+          custom.hidden=true
+          ag.value=d.ag_model='inherit'
+        }
+      }
+      const updateModel=()=>{
+        d.model=model.value==='custom'?custom.value.trim():model.value
+        if(d.model&&scope.value==='flexible')scope.value=d.scope='job only'
+      }
+      model.onchange=()=>{
+        custom.hidden=model.value!=='custom'
+        if(!custom.hidden)custom.focus()
+        updateModel()
+      }
+      custom.oninput=updateModel
+      const preset=document.createElement('select')
+      preset.className='role-preset'
+      preset.setAttribute('aria-label',`Role preset for ${character(idx)[0]}`)
+      preset.add(new Option('Apply preset…',''))
+      for(const mode of [activeMode(),activeMode()==='coding'?'research':'coding']){
+        const group=document.createElement('optgroup')
+        group.label=mode==='coding'?'Coding':'Research'
+        for(const role of rolePresets[mode]||[]){
+          const option=new Option(role.name,`${mode}:${role.id}`)
+          option.title=`${role.scope} · ${deskModels(role)}`
+          group.append(option)
+        }
+        preset.append(group)
+      }
+      preset.onchange=()=>{
+        if(!preset.value)return
+        const [mode,id]=preset.value.split(':')
+        applyRoles([[idx,rolePresets[mode].find(role=>role.id===id)]])
+      }
+      card.querySelector('.member-head').append(preset)
+    }
     card.querySelector('.in-id').oninput=e=>{clubDraft[idx].id=e.target.value}
     card.querySelector('.in-kw').oninput=e=>{clubDraft[idx].keywords=e.target.value.split(',').map(k=>k.trim()).filter(Boolean)}
     box.append(card)
@@ -434,12 +566,17 @@ $('cf-0').onclick=()=>{clubFloor=0;renderClubCards()}
 $('cf-1').onclick=()=>{clubFloor=1;renderClubCards()}
 
 async function loadClubDialog(){
+  $('club-team').disabled=true
+  $('club-undo').hidden=true
   const r=await fetch('/api/club')
   const j=await r.json()
+  rolePresets=j.presets
+  $('club-team').textContent=`Fill both floors · ${j.mode==='coding'?'Coding':'Research'}`
+  $('club-team').disabled=false
   $('club-path').textContent=j.path||''
   $('club-md').value=j.markdown||''
   defaultClubMd=j.default_markdown||''
-  clubDraft=(j.roster||[]).map(d=>({id:d.id,name:d.name,keywords:[...(d.keywords||[])],job:d.job||''}))
+  clubDraft=(j.roster||[]).map(d=>({...d,keywords:[...(d.keywords||[])]}))
   if(!clubDraft.length)clubDraft=parseClubTable($('club-md').value)
   renderClubCards()
 }
@@ -655,11 +792,11 @@ function playSfx(kind){
   }
 }
 function checkStatusAlerts(oldData){
-  if(!oldData?.connections||!data?.connections)return
+  if(!oldData?.connections||!data?.connections||window.roomQuiet?.())return
   const prevOpt=oldData.connections.opted_in||0,curOpt=data.connections.opted_in||0
   const prevOc=!!oldData.connections.opencode_active,curOc=!!data.connections.opencode_active
   if(curOpt>prevOpt||(!prevOc&&curOc))playSfx('join')
-  if(!alertsToggle.checked||!oldData?.office||!data?.office||window.roomQuiet?.())return
+  if(!alertsToggle.checked||!oldData?.office||!data?.office)return
   for(const d of rosterList()){
     const prev=oldData.office[d.id]?.status
     const cur=data.office[d.id]?.status
@@ -697,7 +834,7 @@ function isMiniThread(t){
   if(threadPrefs[t.name]==='mini')return true
   if(threadPrefs[t.name]==='project')return false
   if(t.name.toLowerCase().startsWith('general/'))return true
-  return (t.count||0)<=2&&t.name!==activeThread
+  return false
 }
 function displayThreadName(name){
   return name.toLowerCase().startsWith('general/')?name.slice(8):name
@@ -715,31 +852,83 @@ function populatePostAgents(){
 function renderThreads(){
   const list=$('thread-list')
   list.replaceChildren()
+  const groups=groupOrders(boardPosts),counts=new Map()
+  for(const g of groups){
+    const name=g.latest.thread||'General'
+    counts.set(name,(counts.get(name)||0)+1)
+  }
   const addRow=(key,label,count,isActive,mini=false)=>{
     const b=document.createElement('button')
     b.type='button';b.className='thread-item'+(mini?' mini':'')+(selectedThread===key?' on':'')
     b.innerHTML=`<span class="tname">${isActive?'<i></i>':''}${esc(label)}</span><span class="tcount">${count}</span>`
-    b.onclick=()=>{selectedThread=key;boardFilter='all';renderThreads();renderBoard()}
+    b.onclick=()=>{selectedThread=key;resetBoardFilters();renderThreads();renderBoard()}
     list.append(b)
   }
-  addRow('__all__','All threads',boardPosts.length,false)
-  const general=boardThreads.find(t=>t.name==='General')||{name:'General',count:0}
+  addRow('__all__','All threads',groups.length,false)
   const minis=boardThreads.filter(t=>isMiniThread(t))
   const projects=boardThreads.filter(t=>t.name!=='General'&&!isMiniThread(t))
-  addRow('General','# General',general.count,activeThread==='General')
+  addRow('General','# General',counts.get('General')||0,activeThread==='General')
   for(const m of minis){
-    addRow(m.name,'↳ '+displayThreadName(m.name),m.count,m.name===activeThread,true)
+    addRow(m.name,'↳ '+displayThreadName(m.name),counts.get(m.name)||0,m.name===activeThread,true)
   }
   for(const t of projects){
-    addRow(t.name,'# '+t.name,t.count,t.name===activeThread)
+    addRow(t.name,'# '+t.name,counts.get(t.name)||0,t.name===activeThread)
   }
 }
+let boardState='all'
+function resetBoardFilters(){
+  boardState=boardFilter='all'
+  boardQuery=$('board-search').value=''
+  $('thread-options').open=false
+  $('board-feed').scrollTop=0
+}
+function taskTitle(root,posts){
+  if(root.body&&root.body!=='Working on the latest request')return root.body
+  // Older hooks often recorded tools but no prompt. Describe evidence, not intent.
+  const files=[...new Set(posts.flatMap(editedFiles).map(f=>f.split('/').pop()))]
+  if(files.length)return `Edits: ${files.slice(0,2).join(', ')}${files.length>2?` +${files.length-2}`:''}`
+  const images=posts.flatMap(p=>p.images||[])
+  if(images.length)return `Artwork: ${images[0].split(/[\\/]/).pop()}`
+  const commands=posts.flatMap(p=>p.details||[]).filter(d=>d.startsWith('CMD:'))
+  const activity=commands.map(d=>d.slice(4).trim()).filter(cmd=>/^(?:\.\\|\.\/)?(?:git|dev\.cmd|cargo|npm|pnpm|yarn|dotnet|go|python3?|pytest|Get-ChildItem|Get-Content|Select-String)\s/i.test(cmd)).join('\n')
+  if(/^git push\b/im.test(activity))return 'Push changes to the remote repository'
+  if(/^git commit\b/im.test(activity))return 'Commit changes'
+  const build=/\b(?:dev\.cmd|cargo|npm run|pnpm|yarn|dotnet) build\b/i.test(activity)
+  const tests=/\b(?:dev\.cmd|cargo|npm|pnpm|yarn|dotnet|go) test\b|\bpytest\b|smoke\.py\b/i.test(activity)
+  if(build&&tests)return 'Build and test the project'
+  if(build)return 'Build the project'
+  if(tests)return 'Run project tests'
+  if(posts.some(p=>p.body==='Preparing the visuals.'))return 'Work on visuals'
+  if(/\bgit (?:diff|status|log|branch|ls-remote)\b/i.test(activity))return 'Check repository changes'
+  if(/\b(?:Get-ChildItem|Get-Content|Select-String)\b/i.test(activity))return 'Inspect project files'
+  const tools=new Set()
+  for(const cmd of commands){
+    const m=cmd.match(/^CMD:\s*(?:[^\s$"'=]*[\\/])?([a-z][\w.-]*)(?:\s|$)/i)
+    const sub=cmd.match(/^CMD:\s*(git|cargo|npm|pnpm|yarn|go|dotnet|\.\\dev\.cmd)\s+([\w-]+)/i)
+    const script=cmd.match(/^CMD:\s*(?:python3?|node)\s+(?:[\w.-]+[\\/])*([\w.-]+\.(?:py|[cm]?js))\b/i)
+    const label=script?.[1]||(sub?`${sub[1]} ${sub[2]}`:m?.[1])
+    if(label)tools.add(label)
+  }
+  if(tools.size)return [...tools].slice(-3).join(' · ')
+  if(commands.length)return 'Shell commands'
+  return posts.find(p=>p.kind==='complete')?.body||'Waiting for task details'
+}
+const groupState=g=>g.root?g.root.status:'notes'
+const incidentStates=new Set(['limited','disconnected','failed','interrupted'])
+const matchesBoardState=(g,state)=>state==='all'||groupState(g)===state||
+  (!g.root&&incidentStates.has(state)&&g.posts.some(p=>p.status===state))
+$('board-state').onchange=e=>{boardState=e.target.value;renderBoard()}
+$('board-member').onchange=e=>{boardFilter=e.target.value;renderBoard()}
+$('board-dialog').addEventListener('click',e=>{
+  if(!e.target.closest('#thread-options summary'))$('thread-options').open=false
+})
 function renderBoard(){
   const inThread=selectedThread==='__all__'?boardPosts:boardPosts.filter(p=>(p.thread||'General')===selectedThread)
   const curObj=boardThreads.find(t=>t.name===selectedThread)
   const curIsMini=curObj?isMiniThread(curObj):false
   const threadDisp=selectedThread==='__all__'?'All threads':curIsMini?`# General ↳ ${displayThreadName(selectedThread)}`:'# '+selectedThread
   $('thread-title').textContent=threadDisp
+  $('board-clear').textContent=selectedThread==='__all__'?'Clear all threads':'Clear thread'
   $('post-body').placeholder=selectedThread==='__all__'?`Write a note to #${activeThread}…`:`Write a note to ${displayThreadName(selectedThread)}…`
   const isAct=selectedThread!=='__all__'&&selectedThread===activeThread
   $('active-thread-badge').hidden=!isAct
@@ -758,59 +947,42 @@ function renderBoard(){
     moveBtn.hidden=false
     $('rename-thread').hidden=false
     $('delete-thread').hidden=false
-    moveBtn.textContent=curIsMini?'Promote':'Tuck in #General'
+    moveBtn.textContent=curIsMini?'Move out of General':'Move under General'
     moveBtn.onclick=()=>{
       threadPrefs[selectedThread]=curIsMini?'project':'mini'
       saveThreadPrefs();renderThreads();renderBoard()
     }
   }
 
-  const filters=$('board-filters')
-  filters.replaceChildren()
-  const makeChip=(key,label,img)=>{
-    const b=document.createElement('button')
-    b.type='button';b.className='chip'+(boardFilter===key?' on':'')
-    b.innerHTML=(img?`<img src="${img}" alt="">`:'')+esc(label)
-    b.onclick=()=>{boardFilter=key;renderBoard()}
-    filters.append(b)
-  }
   const groups=groupOrders(inThread)
-  makeChip('all',`All (${groups.length})`)
-  const seen=new Map()
-  for(const p of inThread){if(!seen.has(p.role))seen.set(p.role,p)}
-  for(const [id,p] of seen){makeChip(id,p.role,`avatar${p.desk_index%6}.png`)}
+  const states={all:'All',blocked:'Blocked',working:'In progress',limited:statusLabel('limited'),
+    disconnected:statusLabel('disconnected'),failed:'Failed',interrupted:'Interrupted',done:'Done',notes:'Notes'}
+  $('board-state').replaceChildren(...Object.entries(states).map(([key,label])=>{
+    const count=key==='all'?groups.length:groups.filter(g=>matchesBoardState(g,key)).length
+    return new Option(`${label} (${count})`,key,false,key===boardState)
+  }))
+  const roles=[...new Set(inThread.map(p=>p.role))].sort()
+  if(!roles.includes(boardFilter))boardFilter='all'
+  $('board-member').replaceChildren(new Option('All members','all'),...roles.map(role=>new Option(role,role,false,role===boardFilter)))
 
   const feed=$('board-feed')
   feed.replaceChildren()
-  if(selectedThread==='General'&&!boardQuery){
-    const minis=boardThreads.filter(t=>isMiniThread(t))
-    if(minis.length){
-      const box=document.createElement('div')
-      box.className='mini-box'
-      box.innerHTML='<div class="mini-box-title">Mini-threads in #General</div><div class="mini-list"></div>'
-      const ml=box.querySelector('.mini-list')
-      for(const m of minis){
-        const btn=document.createElement('button')
-        btn.type='button';btn.className='mini-pill'
-        btn.innerHTML=`<span>↳ ${esc(displayThreadName(m.name))}</span><b>${m.count}</b>`
-        btn.onclick=()=>{selectedThread=m.name;boardFilter='all';renderThreads();renderBoard()}
-        ml.append(btn)
-      }
-      feed.append(box)
-    }
-  }
   const q=boardQuery.trim().toLowerCase()
   const matches=p=>[p.role,p.agent,p.thread,p.body,...(p.details||[]),...(p.images||[])].join(' ').toLowerCase().includes(q)
-  const list=groups.filter(g=>(!q||g.posts.some(matches))&&
+  const list=groups.filter(g=>matchesBoardState(g,boardState)&&
+    (!q||g.posts.some(matches)||(g.root&&(`#${g.root.id} ${taskTitle(g.root,g.posts)}`).toLowerCase().includes(q)))&&
     (boardFilter==='all'||g.posts.some(p=>p.role===boardFilter)))
   if(!list.length){
-    feed.innerHTML=q||boardFilter!=='all'?'<div class="post-empty">No matching orders or notes.</div>':'<div class="post-empty">No orders yet. Post a note below or run <b>/nightshift &lt;project&gt;</b>.</div>'
+    feed.innerHTML=q||boardFilter!=='all'||boardState!=='all'?'<div class="post-empty">No matches. <button class="btn-ghost">Reset filters</button></div>':'<div class="post-empty">No activity yet. Post a note below or start a connected session.</div>'
+    const reset=feed.querySelector('button')
+    if(reset)reset.onclick=()=>{resetBoardFilters();renderBoard()}
     return
   }
   const latestByAgent=new Map()
   for(const p of inThread){if(!latestByAgent.has(p.agent))latestByAgent.set(p.agent,p.id)}
   const makePostCard=p=>{
     const el=document.createElement('div')
+    el.dataset.post=p.id
     const dets=(p.details||[]).filter(d=>!d.startsWith('FILE:')&&!d.startsWith('WARN:'))
     const imgs=Array.isArray(p.images)?p.images:[]
     const hasDets=dets.length>0
@@ -831,7 +1003,7 @@ function renderBoard(){
       :''
     const mediaHtml=imgs.length?`<div class="post-media">${imgs.map(m=>`<img src="/api/media/${encodeURIComponent(m)}" alt="${esc(m)}" loading="lazy">`).join('')}</div>`:''
     const footHtml=hasDets?`<div class="post-foot"><span class="post-toggle">${esc(detLabel)} ${isOpen?'▴':'▾'}</span></div><div class="post-details">${detHtml}</div>`:''
-    el.innerHTML=`<div class="post-head">${avatar(p.desk_index)}<div class="post-author"><b>${esc(p.role)}</b>${tbadge}</div><div class="post-right"><button type="button" class="pin-btn${p.pinned?' on':''}" title="${p.pinned?'Unpin':'Pin to top'}">${p.pinned?'★ Pinned':'☆ Pin'}</button><span class="badge ${esc(dispStatus)}"><i></i>${esc(dispStatus)}</span><time title="${esc(formatDateTime(p.time))}">${formatShortTime(p.time)}</time></div></div><div class="post-body"></div>${mediaHtml}${footHtml}`
+    el.innerHTML=`<div class="post-head">${avatar(p.desk_index)}<div class="post-author"><b>${esc(p.role)}</b>${tbadge}</div><div class="post-right"><button type="button" class="pin-btn${p.pinned?' on':''}" title="${p.pinned?'Unpin':'Pin to top'}">${p.pinned?'★ Pinned':'☆ Pin'}</button><span class="badge ${esc(dispStatus)}"><i></i>${statusLabel(dispStatus)}</span><time title="${esc(formatDateTime(p.time))}">${formatShortTime(p.time)}</time></div></div><div class="post-body"></div>${mediaHtml}${footHtml}`
     el.querySelector('.post-body').textContent=p.body
     if(p.status==='blocked')window.roomReply?.(el,p)
     if(boardFilter===p.role)el.classList.add('member-match')
@@ -854,6 +1026,7 @@ function renderBoard(){
       e.stopPropagation()
       const r=await fetch('/api/board/pin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:p.id})})
       if(r.ok)await loadBoard(true)
+      else $('board-status').textContent='Pin not saved. Check project write access.'
     }
     el.querySelectorAll('.post-media img').forEach(img=>{
       img.tabIndex=0
@@ -883,17 +1056,20 @@ function renderBoard(){
     const el=document.createElement('section')
     el.className='order-card'
     el.dataset.order=root.order_id
-    const steps=posts.filter(p=>p!==root).reverse()
+    const steps=posts.filter(p=>p!==root)
     const files=new Set(posts.flatMap(editedFiles)).size
     const visuals=new Set(posts.flatMap(p=>p.images||[])).size
     const count=(n,label)=>`${n} ${label}${n===1?'':'s'}`
-    const status=root.status==='done'?'Done':root.status==='blocked'?'Blocked':'Active'
+    const status=states[root.status]||'Unknown'
+    const title=taskTitle(root,posts)
+    const commands=posts.flatMap(p=>p.details||[]).filter(d=>d.startsWith('CMD:')).length
+    const summary=[steps.length&&count(steps.length,'update'),files&&count(files,'file'),visuals&&count(visuals,'visual'),commands&&count(commands,'command')].filter(Boolean).join(' · ')
     const thread=selectedThread==='__all__'?` · #${esc(root.thread)}`:''
     el.innerHTML=`<button type="button" class="order-head">
       <span class="chevron" aria-hidden="true">▸</span>${avatar(root.desk_index)}
-      <span class="order-title"><small>${pinned?'★ ':''}${esc(root.role)}${thread}</small>
-      <strong>${esc(root.body)}</strong>
-      <small>${count(steps.length,'step')} · ${count(files,'file')}${visuals?` · <span class="visual-count">🖼 ${count(visuals,'visual')}</span>`:''}</small></span>
+      <span class="order-title"><small>${pinned?'★ ':''}#${root.id} · ${esc(root.role)}${thread}</small>
+      <strong>${esc(title)}</strong>
+      ${summary?`<small>${summary}</small>`:''}</span>
       <span class="order-meta"><span class="badge ${esc(root.status)}"><i></i>${status}</span>
       <time title="${esc(formatDateTime(latest.time))}">${formatShortTime(latest.time)}</time></span>
       </button><div class="order-steps"></div>`
@@ -907,14 +1083,17 @@ function renderBoard(){
       for(const step of steps)body.append(makePostCard(step))
       if(!body.childElementCount)body.textContent='Waiting for the first update…'
     }
-    expand(Boolean(q||boardFilter!=='all'||(openOrders.get(key)??(status!=='Done'))))
+    const showUpdates=status==='Blocked'||(status!=='Done'&&list.length===1)
+    expand(Boolean(q||boardFilter!=='all'||(openOrders.get(key)??showUpdates)))
     head.onclick=()=>{openOrders.set(key,body.hidden);expand(body.hidden)}
     return el
   }
   let lastDay=''
-  for(const group of list.sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned))){
+  const sections=['Blocked','In progress','★ Pinned']
+  const priority=g=>groupState(g)==='blocked'?0:groupState(g)==='working'?1:g.pinned?2:3
+  for(const group of list.sort((a,b)=>priority(a)-priority(b))){
     const p=group.latest
-    const dl=group.pinned?'★ Pinned':dayLabel(p.time)
+    const dl=sections[priority(group)]||dayLabel(p.time)
     if(dl!==lastDay){
       lastDay=dl
       const sep=document.createElement('div')
@@ -928,7 +1107,7 @@ function renderBoard(){
     if(isCheckInPost(p)&&!p.pinned){
       const slim=document.createElement('div')
       slim.className='post-slim'
-      slim.innerHTML=`<img src="avatar${p.desk_index%6}.png" alt=""><span><b>${esc(p.role)}</b> ${esc(p.body)}</span><time title="${esc(formatDateTime(p.time))}">${formatShortTime(p.time)}</time>`
+      slim.innerHTML=`<img src="avatar${p.desk_index%12}.png" alt=""><span><b>${esc(p.role)}</b> ${esc(p.body)}</span><time title="${esc(formatDateTime(p.time))}">${formatShortTime(p.time)}</time>`
       feed.append(slim)
       continue
     }
@@ -1216,6 +1395,7 @@ document.querySelectorAll('#guide-room .guide-card').forEach(card=>{
   }
 })
 async function openBoard(){
+  resetBoardFilters()
   playSfx('chalk')
   setBoardTab('feed')
   $('board-status').textContent=''
@@ -1232,7 +1412,7 @@ $('thread-form').onsubmit=async e=>{
   try{
     const r=await fetch('/api/board/thread',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread:name})})
     const j=await r.json().catch(()=>({}))
-    if(r.ok&&j.ok){inp.value='';selectedThread=j.active_thread;await loadBoard(true)}
+    if(r.ok&&j.ok){inp.value='';resetBoardFilters();selectedThread=j.active_thread;await loadBoard(true)}
   }finally{inp.disabled=false;inp.focus()}
 }
 $('set-active-thread').onclick=async()=>{
@@ -1247,12 +1427,14 @@ $('rename-thread').onclick=async()=>{
   const r=await fetch('/api/board/thread/rename',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:selectedThread,to:next.trim()})})
   const j=await r.json().catch(()=>({}))
   if(r.ok&&j.ok){selectedThread=j.thread;await loadBoard(true)}
+  else $('board-status').textContent=j.error||'Rename failed.'
 }
 $('delete-thread').onclick=async()=>{
   if(selectedThread==='__all__'||selectedThread==='General')return
   if(!confirm(`Delete thread "#${selectedThread}" and its posts?`))return
   const r=await fetch('/api/board/thread/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread:selectedThread})})
   if(r.ok){selectedThread='General';await loadBoard(false)}
+  else $('board-status').textContent='Thread deletion failed.'
 }
 
 // Floating Read-Only Live Chat Drawer
@@ -1284,7 +1466,7 @@ async function loadChat(){
       el.className='cmsg '+(m.sender==='user'?'user':'agent')
       const meta=m.sender==='user'
         ?`<span>You</span><time>${formatShortTime(m.time)}</time>`
-        :`<img src="avatar${m.desk_index%6}.png" alt=""><span>${esc(m.role)}</span><time>${formatShortTime(m.time)}</time>`
+        :`<img src="avatar${m.desk_index%12}.png" alt=""><span>${esc(m.role)}</span><time>${formatShortTime(m.time)}</time>`
       el.innerHTML=`<div class="cmsg-meta">${meta}</div><div class="cmsg-bubble"></div>`
       el.querySelector('.cmsg-bubble').textContent=m.text
       feed.append(el)
@@ -1306,7 +1488,7 @@ $('copy-thread-md').onclick=async()=>{
   try{
     await navigator.clipboard.writeText(md)
     btn.textContent='Copied!'
-    setTimeout(()=>{btn.textContent='Copy'},1600)
+    setTimeout(()=>{btn.textContent='Copy Markdown'},1600)
   }catch{
     setBoardTab('raw')
     $('board-status').textContent='Select and copy from the box above.'
@@ -1363,8 +1545,10 @@ $('board-form').onsubmit=async e=>{
   try{
     const thread=selectedThread==='__all__'?activeThread:selectedThread
     const r=await fetch('/api/board',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent:$('post-agent').value,status:$('post-status').value,thread,source:'user',body})})
-    if(r.ok){input.value='';await loadBoard(true)}
-  }finally{input.disabled=false;input.focus()}
+    if(r.ok){input.value='';resetBoardFilters();await loadBoard(true)}
+    else $('board-status').textContent=(await r.json().catch(()=>({}))).error||'Could not save post.'
+  }catch{$('board-status').textContent='No save confirmation. Check the board before retrying.'}
+  finally{input.disabled=false;input.focus()}
 }
 $('board-copy').onclick=async()=>{
   try{await navigator.clipboard.writeText($('board-md').value);$('board-status').textContent='Copied progress.md to clipboard.'}
@@ -1377,8 +1561,7 @@ $('board-clear').onclick=async()=>{
     const r=await fetch('/api/board/clear',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(all?{}:{thread})})
     if(!r.ok)throw Error()
     for(const key of openOrders.keys())if(all||JSON.parse(key)[0]===thread)openOrders.delete(key)
-    boardFilter='all'
-    $('board-search').value=boardQuery=''
+    resetBoardFilters()
     await loadBoard(true)
   }catch{alert('Could not clear the board. Please try again.')}
 }
@@ -1394,10 +1577,11 @@ $('viewport').onlostpointercapture=()=>drag=null
 
 $('club-reset').onclick=()=>{
   if(!defaultClubMd)return
+  $('club-undo').hidden=true
   $('club-md').value=defaultClubMd
   clubDraft=parseClubTable(defaultClubMd)
   renderClubCards()
-  $('club-status').textContent='Loaded default Research Club (click Save & Sync to apply).'
+  $('club-status').textContent='Loaded defaults (click Save & Sync to apply).'
 }
 $('club-save').onclick=async()=>{
   const b=$('club-save');b.disabled=true;$('club-status').textContent='Saving…'
@@ -1407,7 +1591,9 @@ $('club-save').onclick=async()=>{
     const r=await fetch('/api/club',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({markdown,sync:true})})
     const j=await r.json().catch(()=>({}))
     if(!r.ok||!j.ok)throw Error(j.error||`HTTP ${r.status}`)
-    $('club-status').textContent=j.synced?.ok?'Saved and synced /nightshift to Antigravity & OpenCode.':'Saved club.md (some skill sync failed).'
+    data.roster=j.roster
+    $('club-undo').hidden=true
+    $('club-status').textContent=j.synced?.ok?'Saved and synced. Run /nightshift for new assignments.':`Saved, sync failed: ${j.synced?.opencode?.error||j.synced?.antigravity?.error||'Check settings.'}`
   }catch(e){$('club-status').textContent=`Save failed: ${e.message}`}
   b.disabled=false
 }
@@ -1452,10 +1638,11 @@ document.onkeydown=e=>{
 // Recess is cosmetic: it never writes to the server or the signal history.
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 let breaks=localStorage.nightshiftBreaks!=='off'&&!reduced.matches
-const quietSpots=[[350,157],[367,158],[404,193],[103,185],[194,246],[419,243]]
-const lapSpot=[355,160]
-const stages=[[317,154],[390,175],[412,217],[147,213],[242,267],[403,225]]
+// Feet on the two separate sofa cushions, library aisle, window, and front aisle.
+const quietSpots=[[340,150],[377,165],[412,221],[104,185],[201,254],[278,291]]
+const stages=[[321,150],[390,169],[416,228],[123,195],[213,261],[263,284]]
 const quietNames=['Napping','Reading','Scrolling','Stretching','Checking sums','Coffee break']
+const nightIdle=['Tuning the guitar','Listening for the bass line','Checking the microphone','Tapping drumsticks','Sketching on her tablet','Sipping coffee']
 // Keep decoded sprite sheets in the page. The local server can go away
 // mid-scene, and its no-store responses cannot be fetched again offline.
 const sheets=new Map()
@@ -1469,6 +1656,8 @@ function loadSheet(path){
 }
 function preloadRecess(){
   loadSheet('recess.png')
+  loadSheet('midnight-walk.png')
+  loadSheet('midnight-antics.png')
   scenes.forEach((_,j)=>loadSheet(`antics${j}.png`))
 }
 preloadRecess()
@@ -1490,7 +1679,17 @@ function refill(rows,last){
   if(order[0]===last)order.reverse()
   return order
 }
-const queue=scenes.map(rows=>refill(rows))
+// Each member has three scenes, each spanning two 12-frame strips.
+const midnightScenes=[
+  [['Guitar solo','C-can you hear me?',3,'Perfect! Keep going!'],['Stage fright','Too many eyes…',2,'It’s just the cat!'],['Shy peace sign','Like this…?',2,'That’s the one!']],
+  [['Bass check','Hear that bass?',0,'Is that the server?'],['Setlist roulette','Let the dice decide.',3,'We only have four songs.'],['Deadpan pose','This is my smile.',2,'I can tell!']],
+  [['Rhythm guitar','From the chorus!',0,'I’m right behind you.'],['Fan service','For the front row!',1,'The cat approves.'],['Band photo','Everyone say cheese!',3,'Wait for Bocchi!']],
+  [['Drum roll','Count me in!',2,'One, two, three, four!'],['Count-in','Ready, Ryo?',1,'Since yesterday.'],['Victory pose','One more photo!',0,'I just un-froze…']],
+  [['Morning wave','Good morning!',0,'H-hi, Aoba!'],['Sketch break','Hold that pose!',5,'Can I keep my mug?'],['Color study','A little more pink?',3,'Perfect for the poster!']],
+  [['Mic check','Is this thing on?',1,'Ask the neighbors.'],['Cat supervisor','Meet our reviewer.',3,'Paw print approved.'],['Lost chapter','Found the manual!',2,'Is it illustrated?']]
+]
+const sceneSets=[...scenes,...midnightScenes]
+const queue=sceneSets.map((rows,i)=>i<6?refill(rows):[0,1,2])
 const cooldown=()=>45000+Math.random()*45000
 let trips=[],nextBreak=performance.now()+cooldown(),rotation=[],lastActor
 function nextIdle(){
@@ -1506,20 +1705,15 @@ function syncRecess(){
       (!sample&&agent(trip.id).status!=='idle'))){
     stopTrip(trip);trips=[]
   }
-  const paired=agent(6*floor()).status==='idle'&&agent(6*floor()+1).status==='idle'&&
-    !trips.some(t=>t.j<2)
-  resting[0].classList.toggle('paired',paired)
-  const [sx,sy]=paired?lapSpot:quietSpots[0]
-  resting[0].style.left=sx/5.2+'%'
-  resting[0].style.top=sy/3.26+'%'
   resting.forEach((node,j)=>{
     const id=6*floor()+j
     if(!breaks||agent(id).status!=='idle'){
       node.remove()
       return
     }
-    node.style.visibility=trips[0]?.id===id?'hidden':''
-    node.title=`${name(id)} · ${quietNames[j]}`
+    node.classList.toggle('wandering',trips[0]?.id===id)
+    node.style.width=`${8.4*stature(j)}%`
+    node.title=floor()?`${shortName(id)} · ${nightIdle[j]} · ${name(id)}`:`${name(id)} · ${quietNames[j]}`
     node.setAttribute('aria-label',node.title)
     node.querySelector('.tag span').textContent=tagName(id)
     node.classList.toggle('selected',chosen===id)
@@ -1544,22 +1738,22 @@ function startTrip(now,requested){
     if(j===undefined)return
     const id=floor()*6+j,far=j<3
     if(agent(id).status!=='idle'&&!(sample&&requested!==undefined))return
-    const walk=loadSheet('recess.png')
+    const walk=loadSheet(floor()?'midnight-walk.png':'recess.png')
     if(!walk.complete||!walk.naturalWidth)return
-    const sheet=loadSheet(`antics${j}.png`)
+    const sheet=loadSheet(floor()?'midnight-antics.png':`antics${j}.png`)
     lastActor=j
-    const start=resting[j].isConnected?(resting[j].classList.contains('paired')?lapSpot:quietSpots[j]):[seats[j][0],seats[j][1]+23]
-    const end=stages[j],row=queue[j].shift()
-    if(!queue[j].length)queue[j]=refill(scenes[j],row)
-    const [title,line,partner,answer]=scenes[j][row]
+    const start=resting[j].isConnected?quietSpots[j]:[seats[j][0],seats[j][1]+23]
+    const end=stages[j],row=queue[id].shift()
+    if(!queue[id].length)queue[id]=refill(sceneSets[id],row)
+    const [title,line,partner,answer]=sceneSets[id][row]
     const reply=document.createElement('span')
-    reply.className='reply';reply.textContent=shortName(partner)+': '+answer
+    reply.className='reply';reply.textContent=shortName(6*floor()+partner)+': '+answer
     const node=document.createElement('button')
     node.className='walker idle '+(far?'far':'near')
     // Komaro's standing art spans 65 pixels, the others span 64.
     const ratio=stature(j)*(j===0?64/65:1)
     node.style.width=`${8.4*ratio}%`
-    node.innerHTML=`<canvas class="pose" width="96" height="96"></canvas><span class="tag"><i></i>${esc(tagName(id))}</span><span class="joke">${shortName(j)}: ${esc(line)}</span>`
+    node.innerHTML=`<canvas class="pose" width="96" height="96"></canvas><span class="tag"><i></i>${esc(tagName(id))}</span><span class="joke">${shortName(id)}: ${esc(line)}</span>`
     node.title=title
     const ctx=node.firstChild.getContext('2d')
     ctx.drawImage(walk,j*56,0,56,72,20,20,56,72)
@@ -1568,11 +1762,10 @@ function startTrip(now,requested){
     $('world').append(node)
     node.setAttribute('aria-label',name(id)+' on recess')
     node.onclick=()=>choose(id,true)
-    trips.push({id,j,node,ctx,walk,sheet,start,end,far,row,partner,reply,ratio,at:now,duration:Math.hypot(end[0]-start[0],end[1]-start[1])*cast[j][3]+400,sample})
+    trips.push({id,j,node,ctx,walk,sheet,start,end,far,row:floor()?3*j+row:row,partner,reply,ratio,at:now,duration:Math.hypot(end[0]-start[0],end[1]-start[1])*character(id)[3]+400,sample})
     draw()
 }
 function animate(){
-  if((!breaks&&!trips.length)||document.hidden)return
   const now=performance.now()
   const hadTrip=trips.length>0
   trips=trips.filter(t=>{
@@ -1585,7 +1778,7 @@ function animate(){
     const progress=Math.min(1,home?(2*duration+hold-elapsed)/duration:elapsed/duration)
     const px=start[0]+(end[0]-start[0])*progress
     const py=start[1]+(end[1]-start[1])*progress+(far||j===3?-5:6)*Math.sin(Math.PI*progress)
-    const phase=Math.floor(play?(elapsed-duration)*36/hold:elapsed/135)
+    const phase=Math.floor(play?(elapsed-duration)*(id>=6?72:36)/hold:elapsed/(id>=6?75:135))
     const pose=play?[7,7,0,3][Math.floor(phase/4)%4]:[0,1,0,2][phase%4]
     const listener=resting[partner].isConnected?resting[partner]:seatNodes[partner].node
     const flip=play?(parseFloat(listener.style.left)*5.2>px?1:-1):((end[0]<start[0])!==home?-1:1)
@@ -1598,11 +1791,11 @@ function animate(){
     const art=node.firstChild
     art.classList.toggle('antic',play)
     const full=play&&t.sheet.complete&&t.sheet.naturalWidth>0
-    const frame=full?phase%12:12+pose
+    const frame=full?phase%(id>=6?24:12):24+(id>=6?phase%8:pose)
     if(frame!==t.frame){
       t.ctx.clearRect(0,0,96,96)
-      if(full)t.ctx.drawImage(t.sheet,phase%12*96,row*96,96,96,0,0,96,96)
-      else t.ctx.drawImage(t.walk,j*56,pose*72,56,72,20,20,56,72)
+      if(full)t.ctx.drawImage(t.sheet,frame%12*96,(id>=6?2*row+Math.floor(frame/12):row)*96,96,96,0,0,96,96)
+      else t.ctx.drawImage(t.walk,j*56,(id>=6?phase%8:pose)*72,56,72,20,20,56,72)
       t.frame=frame
     }
     art.style.transform=`scaleX(${flip})`
@@ -1613,14 +1806,55 @@ function animate(){
     return true
   })
   if(hadTrip&&!trips.length)draw()
-  if(breaks&&now>=nextBreak&&!trips.length&&!document.querySelector('dialog[open]')){
-    nextBreak=now+cooldown()
-    startTrip(now)
+}
+
+// No frame timer between scenes. Pause the scene clock, not just its draws,
+// so opening a dialog or switching tabs does not jump past the animation.
+let motionTimer,motionPausedAt=null
+function scheduleMotion(){
+  clearTimeout(motionTimer)
+  if(motionPausedAt!==null)return
+  if(trips.length){
+    motionTimer=setTimeout(()=>{
+      animate()
+      scheduleMotion()
+    },50)
+  }else if(breaks&&seatNodes.some((_,j)=>agent(6*floor()+j).status==='idle')){
+    motionTimer=setTimeout(()=>{
+      const now=performance.now()
+      nextBreak=now+cooldown()
+      startTrip(now)
+      scheduleMotion()
+    },Math.max(0,nextBreak-performance.now()))
   }
 }
-showBreaks();setInterval(animate,50)
-let previous='',syncFails=0
+function updateMotion(){
+  const now=performance.now()
+  const paused=document.hidden||!!document.querySelector('dialog[open]')
+  document.documentElement.classList.toggle('room-motion-paused',paused)
+  if(paused){
+    if(motionPausedAt===null)motionPausedAt=now
+  }else if(motionPausedAt!==null){
+    for(const trip of trips)trip.at+=now-Math.max(motionPausedAt,trip.at)
+    motionPausedAt=null
+  }
+  scheduleMotion()
+}
+const dialogObserver=new MutationObserver(updateMotion)
+for(const dialog of document.querySelectorAll('dialog')){
+  dialogObserver.observe(dialog,{attributes:true,attributeFilter:['open']})
+}
+showBreaks()
+updateMotion()
+
+let previous='',syncFails=0,syncTimer,syncing=false
+function scheduleSync(immediate=false){
+  clearTimeout(syncTimer)
+  if(syncing)return
+  syncTimer=setTimeout(sync,immediate?0:document.hidden?10000:1100)
+}
 async function sync(){
+  syncing=true
   try{
     const res=await fetch('/api/status',{signal:AbortSignal.timeout(4000)})
     if(!res.ok)throw Error()
@@ -1639,9 +1873,22 @@ async function sync(){
   }catch{
     syncFails++
     if(online&&syncFails>=3){online=false;draw()}
+  }finally{
+    syncing=false
+    scheduleSync()
   }
-  setTimeout(sync,1100)
 }
-$('mini-btn').onclick=()=>{playSfx('pop');fetch('/api/window/mini',{method:'POST'}).catch(()=>{})}
-$('mini-expand').onclick=()=>{playSfx('pop');fetch('/api/window/full',{method:'POST'}).catch(()=>{})}
+document.addEventListener('visibilitychange',()=>{
+  updateMotion()
+  scheduleSync(!document.hidden)
+})
+async function resizeRoom(mode){
+  playSfx('pop')
+  try{
+    const result=await fetch('/api/window/'+mode,{method:'POST'}).then(r=>r.json())
+    if(!result.docked&&!result.restored)throw Error()
+  }catch{alert('Could not resize the clubroom. Open the desktop window from the Nightshift tray icon.')}
+}
+$('mini-btn').onclick=()=>resizeRoom('mini')
+$('mini-expand').onclick=()=>resizeRoom('full')
 sync()

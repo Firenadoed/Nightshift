@@ -18,3 +18,21 @@ Sprites/*-MCP.aseprite
 Sprites/*-Verified.aseprite
 Sprites/import.js
 Sprites/latest*.txt
+
+# Generated previews and superseded local art studies
+/Sprites/Club preview.gif
+/Sprites/Recess.gif
+/Sprites/ClubStations.aseprite
+/Sprites/Midnight.aseprite
+/Sprites/MidnightBand.aseprite
+/Sprites/MidnightStudio.aseprite
+/docs/midnight-band.gif
+/docs/clubroom-roadmap.md
+
+# Local club history, machine configuration and credentials
+.nightshift/
+.env
+.env.local
+.env.*.local
+.venv/
+node_modules/

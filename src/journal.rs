@@ -1,8 +1,13 @@
 //! Project-local briefing, check evidence and bounded activity journal.
 use super::*;
+use std::io::Write;
 use std::path::Path;
 
 static IO: Mutex<()> = Mutex::new(());
+static STARTED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+pub fn start() {
+    STARTED.get_or_init(now);
+}
 const LIMIT: usize = 5000;
 const START: &str = "<!-- nightshift:brief -->";
 const END: &str = "<!-- nightshift:end -->";
@@ -16,17 +21,7 @@ fn read(root: &Path, name: &str) -> String {
 }
 
 fn write(root: &Path, name: &str, text: &str) -> std::io::Result<()> {
-    fs::create_dir_all(root)?;
-    let path = root.join(name);
-    if root.is_symlink() || path.is_symlink() {
-        return Err(std::io::ErrorKind::PermissionDenied.into());
-    }
-    let tmp = root.join(format!(".{name}.tmp"));
-    if tmp.is_symlink() {
-        return Err(std::io::ErrorKind::PermissionDenied.into());
-    }
-    fs::write(&tmp, text)?;
-    fs::rename(tmp, path)
+    storage::replace(&root.join(name), text.as_bytes())
 }
 
 fn settings(root: &Path) -> Value {
@@ -41,8 +36,186 @@ fn settings(root: &Path) -> Value {
     prefs
 }
 
-fn events(root: &Path) -> Vec<Value> {
-    serde_json::from_str(&read(root, "usage.json")).unwrap_or_default()
+// Decode only complete records. Never rewrite a damaged file until its exact
+// bytes have been saved separately, including invalid UTF-8 and partial rows.
+fn recover_snapshot(raw: &[u8]) -> Vec<Value> {
+    let mut rest = raw;
+    let mut rows = Vec::new();
+    while let Some(start) = rest.iter().position(|&c| c == b'{') {
+        rest = &rest[start..];
+        let mut stream = serde_json::Deserializer::from_slice(rest).into_iter::<Value>();
+        if let Some(Ok(item)) = stream.next() {
+            if item["type"].is_string() {
+                rows.push(item);
+            }
+            rest = &rest[stream.byte_offset()..];
+        } else {
+            rest = &rest[1..];
+        }
+    }
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn damaged_snapshot_keeps_whole_events_before_and_after_damage() {
+        let raw = br#"[{"type":"signal","message":"{ok}"},bad,{"type":"check","cases":[{"name":"A"}]}, {"type":"post""#;
+        let rows = recover_snapshot(raw);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["message"], "{ok}");
+        assert_eq!(rows[1]["cases"][0]["name"], "A");
+    }
+
+    #[test]
+    fn assertion_failure_overrides_pass_and_masks_sensitive_details() {
+        let report = json!({"state":"passed","cases":[{"status":"passed","assertions":[
+            {"status":"failed","expected":false,"actual":true,"error":"token=hidden"}
+        ]}]});
+        let row = result_row(&report, 0, &mut 1000);
+        assert_eq!(row["status"], "failed");
+        assert_eq!(row["cases"][0]["status"], "failed");
+        assert_eq!(row["cases"][0]["assertions"][0]["expected"], "false");
+        assert!(!row.to_string().contains("hidden"));
+        assert_eq!(result_row(&report, 0, &mut 1)["status"], "unknown");
+    }
+}
+
+fn journal_file(root: &Path, name: &str) -> std::io::Result<Vec<Value>> {
+    let path = root.join(name);
+    if root.is_symlink() || path.is_symlink() {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    let raw = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let snapshot = name == "usage.json";
+    let rows = if snapshot {
+        if let Ok(rows) = serde_json::from_slice::<Vec<Value>>(&raw)
+            && rows.iter().all(Value::is_object)
+        {
+            return Ok(rows);
+        }
+        recover_snapshot(&raw)
+    } else {
+        let mut rows = Vec::new();
+        let mut damaged = false;
+        for line in raw
+            .split(|&c| c == b'\n')
+            .filter(|l| !l.iter().all(u8::is_ascii_whitespace))
+        {
+            match serde_json::from_slice::<Value>(line) {
+                Ok(item) if item.is_object() => rows.push(item),
+                _ => damaged = true,
+            }
+        }
+        if !damaged {
+            return Ok(rows);
+        }
+        rows
+    };
+    let backup = root.join(format!("{name}.corrupt-{}-{}", now(), std::process::id()));
+    let mut file = fs::File::create_new(backup)?;
+    file.write_all(&raw)?;
+    file.sync_all()?;
+    let repaired = if snapshot {
+        serde_json::to_string(&rows)?
+    } else {
+        rows.iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    write(root, name, &repaired)?;
+    Ok(rows)
+}
+
+fn load_events(root: &Path) -> std::io::Result<Vec<Value>> {
+    let mut rows = journal_file(root, "usage.json")?;
+    let mut seen: std::collections::HashSet<_> =
+        rows.iter().filter_map(|r| r["journal_seq"].as_u64()).collect();
+    for event in journal_file(root, "usage.jsonl")? {
+        if event["journal_seq"].as_u64().is_none_or(|n| seen.insert(n)) {
+            rows.push(event);
+        }
+    }
+    rows.sort_by_key(|r| r["journal_seq"].as_u64().unwrap_or_default());
+    rows.drain(..rows.len().saturating_sub(LIMIT));
+    Ok(rows)
+}
+
+// The snapshot remains backwards readable. A durable tail avoids rewriting
+// thousands of rows per signal. A crash between snapshot and tail rotation
+// is harmless: readers skip sequence numbers already in the snapshot.
+#[derive(Default)]
+struct Tail {
+    seq: u64,
+    pending: usize,
+    last: HashMap<String, (Value, Value)>,
+}
+static TAILS: std::sync::LazyLock<Mutex<HashMap<PathBuf, Tail>>> =
+    std::sync::LazyLock::new(Default::default);
+fn key(row: &Value) -> String {
+    format!(
+        "{}|{}|{}|{}",
+        row["session"], row["thread"], row["harness"], row["type"]
+    )
+}
+impl Tail {
+    fn load(root: &Path) -> std::io::Result<Self> {
+        let mut tail = Self::default();
+        for row in load_events(root)? {
+            tail.seq = tail.seq.max(row["journal_seq"].as_u64().unwrap_or(0));
+            tail.last
+                .insert(key(&row), (row["status"].clone(), row["order"].clone()));
+        }
+        tail.pending = read(root, "usage.jsonl").lines().count();
+        Ok(tail)
+    }
+    fn append(&mut self, root: &Path, row: &mut Value) -> std::io::Result<()> {
+        fs::create_dir_all(root)?;
+        let path = root.join("usage.jsonl");
+        if root.is_symlink() || path.is_symlink() || root.join("usage.json").is_symlink() {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        if self.pending >= 256 || (self.pending > 0 && !root.join("usage.json").exists()) {
+            let rows = load_events(root)?;
+            write(root, "usage.json", &serde_json::to_string(&rows)?)?;
+            write(root, "usage.jsonl", "")?;
+            self.pending = 0;
+        }
+        let next = self
+            .seq
+            .checked_add(1)
+            .ok_or(std::io::ErrorKind::InvalidData)?;
+        row["journal_seq"] = json!(next);
+        if !root.join("usage.json").exists() {
+            write(root, "usage.json", &serde_json::to_string(&[&row])?)?;
+        } else {
+            let mut file = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)?;
+            file.write_all(format!("\n{row}").as_bytes())?;
+            file.sync_data()?;
+            self.pending += 1;
+        }
+        self.seq = next;
+        if self.last.len() >= LIMIT {
+            self.last.clear();
+        }
+        self.last
+            .insert(key(row), (row["status"].clone(), row["order"].clone()));
+        Ok(())
+    }
+}
+
+fn notifications_muted() -> bool {
+    read(&nightshift_dir(), "notifications-muted.txt").trim() == "true"
 }
 
 fn quiet(prefs: &Value, time: u64) -> bool {
@@ -55,7 +228,10 @@ fn quiet(prefs: &Value, time: u64) -> bool {
     } else {
         hour >= start || hour < end
     };
-    silent || prefs["alerts"] == false || time < prefs["snooze"].as_u64().unwrap_or(0)
+    silent
+        || prefs["alerts"] == false
+        || time < prefs["snooze"].as_u64().unwrap_or(0)
+        || notifications_muted()
 }
 
 pub fn morning() {
@@ -83,11 +259,32 @@ pub fn morning() {
     }
 }
 
-fn safe_line(s: &str) -> String {
+pub fn redact(s: &str) -> String {
+    s.lines()
+        .map(|line| {
+            for prefix in ["Running: ", "CMD: ", "Terminal: "] {
+                if let Some(cmd) = line.trim().strip_prefix(prefix) {
+                    return format!("{prefix}{}", activity::command(cmd));
+                }
+            }
+            if safe_line(line) == "[Private detail omitted]" {
+                return "[Private detail omitted]".to_owned();
+            }
+            line.to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+pub fn safe_line(s: &str) -> String {
     let line = s.lines().next().unwrap_or("").trim();
     let lower = line.to_ascii_lowercase();
     if [
         "token=",
+        "--token",
+        "authorization:",
+        "api-key",
+        "apikey",
+        "--secret",
         "bearer ",
         "api_key",
         "password",
@@ -123,6 +320,10 @@ fn brief(board: &[BoardPost], old: &str) -> String {
     for (status, heading) in [
         ("working", "Next / in progress"),
         ("blocked", "Needs input"),
+        ("failed", "Failed"),
+        ("interrupted", "Interrupted"),
+        ("limited", "Usage limit"),
+        ("disconnected", "Awaiting reconnection"),
     ] {
         text.push_str(&format!("\n### {heading}\n"));
         for p in board
@@ -158,66 +359,70 @@ fn brief(board: &[BoardPost], old: &str) -> String {
 fn record(mut row: Value) {
     let root = active_data_dir();
     let _guard = IO.lock().unwrap();
-    let mut rows = events(&root);
+    let mut tails = TAILS.lock().unwrap();
+    let tail = match tails.entry(root.clone()) {
+        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+        std::collections::hash_map::Entry::Vacant(entry) => match Tail::load(&root) {
+            Ok(tail) => entry.insert(tail),
+            Err(e) => {
+                storage::failed("journal recovery", e);
+                return;
+            }
+        },
+    };
     let time = now();
     row["time"] = json!(time);
     let prefs = settings(&root);
     let transition = matches!(row["status"].as_str(), Some("blocked" | "done"))
         && row["notify"] == true
-        && rows
-            .iter()
-            .rev()
-            .find(|r| {
-                r["session"] == row["session"]
-                    && r["thread"] == row["thread"]
-                    && r["harness"] == row["harness"]
-                    && r["type"] == row["type"]
-            })
-            .is_none_or(|r| r["status"] != row["status"] || r["order"] != row["order"]);
+        && tail
+            .last
+            .get(&key(&row))
+            .is_none_or(|(status, order)| *status != row["status"] || *order != row["order"]);
     if transition {
         row["alert"] = json!(true);
-        if !quiet(&prefs, time) {
-            let body = if row["status"] == "blocked" {
-                "Your input is needed"
-            } else {
-                "An order finished"
-            };
-            let project = workspace::current();
-            let name = Path::new(&project)
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy();
-            tray::notify(
-                &format!("Nightshift · {name}"),
-                body,
-                json!({"project":project,"thread":row["thread"],"order":row["order"]}),
-            );
-            if let Some(topic) = prefs["phone"].as_str().filter(|s| {
-                s.len() >= 16
-                    && s.len() <= 64
-                    && s.bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-            }) {
-                let url = format!("https://ntfy.sh/{topic}");
-                thread::spawn(move || {
-                    let mut cmd = Command::new("curl.exe");
-                    #[cfg(windows)]
-                    {
-                        use std::os::windows::process::CommandExt;
-                        cmd.creation_flags(0x08000000);
-                    }
-                    let _ = cmd
-                        .args(["-q", "--max-time", "8", "-d", body, &url])
-                        .output();
-                });
-            }
+    }
+    if let Err(e) = tail.append(&root, &mut row) {
+        storage::failed("usage.jsonl", e);
+        return;
+    }
+    drop(tails);
+    if transition && !quiet(&prefs, time) {
+        let body = if row["status"] == "blocked" {
+            "Your input is needed"
+        } else {
+            "An order finished"
+        };
+        let project = workspace::current();
+        let name = Path::new(&project)
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy();
+        tray::notify(
+            &format!("Nightshift · {name}"),
+            body,
+            json!({"project":project,"thread":row["thread"],"order":row["order"]}),
+        );
+        if let Some(topic) = prefs["phone"].as_str().filter(|s| {
+            s.len() >= 16
+                && s.len() <= 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        }) {
+            let url = format!("https://ntfy.sh/{topic}");
+            thread::spawn(move || {
+                let mut cmd = Command::new("curl.exe");
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x08000000);
+                }
+                let _ = cmd
+                    .args(["-q", "--max-time", "8", "-d", body, &url])
+                    .output();
+            });
         }
     }
-    rows.push(row);
-    if rows.len() > LIMIT {
-        rows.drain(..rows.len() - LIMIT);
-    }
-    let _ = write(&root, "usage.json", &serde_json::to_string(&rows).unwrap());
 }
 
 pub fn posted(board: &[BoardPost], post: &BoardPost) {
@@ -243,14 +448,20 @@ pub fn posted(board: &[BoardPost], post: &BoardPost) {
     if post.kind == "complete" || post.status == "blocked" || post.kind == "order" {
         let _guard = IO.lock().unwrap();
         let dir = active_data_dir();
-        if settings(&dir)["memory"] != false {
-            let _ = write(&dir, "memory.md", &brief(board, &read(&dir, "memory.md")));
+        if settings(&dir)["memory"] != false
+            && let Err(e) = write(&dir, "memory.md", &brief(board, &read(&dir, "memory.md")))
+        {
+            storage::failed("memory.md", e);
         }
     }
 }
 
 pub fn signal(harness: &str, session: &str, thread: &str, status: &str, msg: &str, data: &Value) {
-    let status = if voice::transient(msg) {
+    let status = if voice::transient(msg)
+        && !matches!(
+            status,
+            "failed" | "interrupted" | "limited" | "disconnected"
+        ) {
         "working"
     } else {
         status
@@ -270,34 +481,107 @@ pub fn signal(harness: &str, session: &str, thread: &str, status: &str, msg: &st
     });
     record(
         json!({"type":"signal","harness":harness,"session":session,"thread":thread,"status":status,
-        "message":safe_line(msg),"parent":data["parent"],"file":file.map(safe_line),
+        "message":safe_line(&redact(msg)),"parent":data["parent"],"file":file.map(safe_line),
         "turn":msg=="New turn started" || data["hookEventName"]=="PreInvocation",
         "retry":voice::transient(msg) || data["isError"]==true,"notify":harness=="API" && status=="done"}),
     );
 }
 
+fn evidence(v: &Value) -> String {
+    let raw = match v {
+        Value::String(s) => s.as_str(),
+        Value::Number(_) | Value::Bool(_) => return v.to_string(),
+        _ => return String::new(),
+    };
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control() || c.is_whitespace())
+        .collect();
+    let lower = cleaned.to_ascii_lowercase();
+    if [
+        "token",
+        "password",
+        "secret",
+        "bearer ",
+        "authorization",
+        "api_key",
+        "api-key",
+        "apikey",
+        "private key",
+        "cookie:",
+        "sk-",
+        "ghp_",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
+        || (lower.contains("://") && lower.contains('@'))
+    {
+        return "[Private detail omitted]".into();
+    }
+    safe_line(&cleaned)
+}
+
+fn result_row(input: &Value, depth: u8, remaining: &mut usize) -> Value {
+    let status = input["state"].as_str().or(input["status"].as_str())
+        .filter(|s| matches!(*s, "passed" | "failed" | "running" | "queued" | "skipped" | "cancelled" | "not run"))
+        .unwrap_or("unknown");
+    let mut row = json!({"name":evidence(&input["name"]),"status":status});
+    if input["truncated"] == true {
+        row["truncated"] = json!(true);
+    }
+    for key in ["expected", "actual", "error", "evidence"] {
+        if !input[key].is_null() {
+            row[key] = json!(evidence(&input[key]));
+        }
+    }
+    if let Some(ms) = input["duration"].as_u64() {
+        row["duration"] = json!(ms);
+    }
+    let key = if depth == 0 { "cases" } else { "assertions" };
+    if depth < 2
+        && let Some(items) = input[key].as_array()
+    {
+        let mut children = Vec::new();
+        for item in items {
+            if *remaining == 0 {
+                row["truncated"] = json!(true);
+                break;
+            }
+            if !item.is_object() {
+                continue;
+            }
+            *remaining -= 1;
+            let child = result_row(item, depth + 1, remaining);
+            if child["status"] == "failed" {
+                row["status"] = json!("failed");
+            }
+            if child["truncated"] == true {
+                row["truncated"] = json!(true);
+            }
+            children.push(child);
+        }
+        row[key] = Value::Array(children);
+    }
+    if row["truncated"] == true && row["status"] == "passed" {
+        row["status"] = json!("unknown");
+    }
+    row
+}
+
 pub fn check(data: &Value, thread: &str, order: Option<&str>) {
     let c = &data["check"];
-    let Some(status) = c["state"].as_str().filter(|s| {
-        matches!(
-            *s,
-            "passed"
-                | "failed"
-                | "running"
-                | "unknown"
-                | "queued"
-                | "skipped"
-                | "cancelled"
-                | "not run"
-        )
-    }) else {
+    if !c.is_object() {
         return;
-    };
-    let field = |key: &str| safe_line(c[key].as_str().unwrap_or(""));
-    record(
-        json!({"type":"check","thread":thread,"order":order,"status":status,"name":field("name"),
-        "command":field("command"),"evidence":field("evidence"),"duration":c["duration"].as_u64()}),
-    );
+    }
+    let mut row = result_row(c, 0, &mut 1000);
+    row["type"] = json!("check");
+    row["thread"] = json!(thread);
+    row["order"] = json!(order);
+    for key in ["suite", "run"] {
+        row[key] = json!(evidence(&c[key]));
+    }
+    row["command"] = json!(activity::command(&evidence(&c["command"])));
+    record(row);
 }
 
 fn git(args: &[&str]) -> Result<String, String> {
@@ -335,7 +619,13 @@ fn overview() -> Value {
         .filter_map(|p| p["path"].as_str())
         .chain(["global"])
     {
-        let rows = events(&workspace::directory(project));
+        let rows = match load_events(&workspace::directory(project)) {
+            Ok(rows) => rows,
+            Err(e) => {
+                storage::failed("journal recovery", e);
+                continue;
+            }
+        };
         let mut orders = HashMap::new();
         for row in &rows {
             let is_post = row["type"] == "post";
@@ -358,6 +648,12 @@ fn overview() -> Value {
                 format!("{project}|{}|{}", row["harness"], row["session"])
             };
             let mut item = row.clone();
+            if matches!(item["status"].as_str(), Some("working" | "blocked"))
+                && item["time"].as_u64().unwrap_or_default()
+                    < STARTED.get().copied().unwrap_or_default()
+            {
+                item["status"] = json!("disconnected");
+            }
             if is_post {
                 item["harness"] = json!("Board");
                 item["session"] = row["order"].clone();
@@ -396,7 +692,7 @@ fn overview() -> Value {
         }
     }
     let dir = active_data_dir();
-    json!({"project":active,"sessions":sessions.into_values().collect::<Vec<_>>(),"events":recent,
+    json!({"project":active,"muted":notifications_muted(),"sessions":sessions.into_values().collect::<Vec<_>>(),"events":recent,
         "prefs":settings(&dir),"memory":read(&dir,"memory.md"),"decisions":read(&dir,"decisions.md"),
         "instructions":read(&dir,"instructions.md"),"research":read(&dir,"research.md")})
 }
@@ -428,6 +724,29 @@ pub fn respond(mut r: Request, state: &State) {
         let _ = r.respond(Response::empty(400));
         return;
     };
+    if path == "/api/room/mute" {
+        let Some(muted) = data["muted"].as_bool() else {
+            let _ = r.respond(Response::empty(400));
+            return;
+        };
+        let result = {
+            let _guard = IO.lock().unwrap();
+            write(
+                &nightshift_dir(),
+                "notifications-muted.txt",
+                &muted.to_string(),
+            )
+        };
+        match result {
+            Ok(()) => respond_json(r, 200, json!({"muted":muted})),
+            Err(_) => respond_json(
+                r,
+                500,
+                json!({"error":"Could not save notification settings."}),
+            ),
+        }
+        return;
+    }
     if data["project"] != workspace::current() {
         let _ = r.respond(Response::empty(409));
         return;

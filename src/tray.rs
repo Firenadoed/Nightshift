@@ -21,6 +21,8 @@ mod win {
     const WM_TIMER: u32 = 0x0113;
     const WM_APP: u32 = 0x8000;
     const WM_TRAY: u32 = WM_APP + 1;
+    const WM_READD_ICON: u32 = WM_APP + 2;
+    static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
     const WM_LBUTTONUP: u32 = 0x0202;
     const WM_LBUTTONDBLCLK: u32 = 0x0203;
     const WM_RBUTTONUP: u32 = 0x0205;
@@ -138,6 +140,8 @@ mod win {
         fn PostQuitMessage(exit_code: i32);
         fn DestroyWindow(hwnd: HWND) -> i32;
         fn LoadIconW(h_instance: HINSTANCE, lp_icon_name: *const u16) -> HICON;
+        fn RegisterWindowMessageW(name: *const u16) -> u32;
+        fn PostMessageW(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> BOOL;
         fn CreatePopupMenu() -> HMENU;
         fn AppendMenuW(h_menu: HMENU, u_flags: u32, u_id: usize, lp_new_item: *const u16) -> i32;
         fn TrackPopupMenu(
@@ -212,7 +216,8 @@ mod win {
             let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
             if len > 0 {
                 let title = String::from_utf16_lossy(&buf[..len as usize]);
-                if title.contains("Nightshift") && title.contains("clubroom") {
+                if title == "Nightshift · Research clubroom" && clen > 0 &&
+                    String::from_utf16_lossy(&cls[..clen as usize]).starts_with("Chrome_WidgetWin_") {
                     let out = l_param as *mut HWND;
                     *out = hwnd;
                     return 0;
@@ -249,7 +254,7 @@ mod win {
             let x = wa.right - w - 12;
             let y = wa.bottom - h - 12;
             ShowWindow(hwnd, SW_RESTORE);
-            SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW);
+            if SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW)==0 {return false;}
         }
         true
     }
@@ -259,7 +264,7 @@ mod win {
             return false;
         };
         unsafe {
-            SetWindowPos(
+            if SetWindowPos(
                 hwnd,
                 HWND_NOTOPMOST,
                 0,
@@ -267,7 +272,7 @@ mod win {
                 0,
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-            );
+            )==0 {return false;}
             ShowWindow(hwnd, SW_MAXIMIZE);
             SetForegroundWindow(hwnd);
         }
@@ -284,6 +289,10 @@ mod win {
         l: LPARAM,
     ) -> LRESULT {
         unsafe {
+            if msg != 0 && TASKBAR_CREATED.get() == Some(&msg) {
+                PostMessageW(hwnd, WM_READD_ICON, 0, 0);
+                return 0;
+            }
             match msg {
                 WM_TIMER => {
                     if w == TIMER_WATCH_MIN
@@ -432,7 +441,9 @@ mod win {
             if hwnd.is_null() {
                 return;
             }
-            let mut icon = LoadIconW(hinst, std::ptr::dangling::<u16>());
+            // MAKEINTRESOURCEW(1) matches add_icon(1, ...) in build.rs.
+            // MAKEINTRESOURCEW(1) is an integer resource ID, not a reference.
+            let mut icon = LoadIconW(hinst, std::ptr::without_provenance(1));
             if icon.is_null() {
                 icon = LoadIconW(null_mut(), 32512usize as *const u16);
             }
@@ -460,7 +471,9 @@ mod win {
                 guid_item: [0; 16],
                 h_balloon_icon: null_mut(),
             };
-            Shell_NotifyIconW(NIM_ADD, &mut nid);
+            let _ = TASKBAR_CREATED.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()));
+            let mut registered = Shell_NotifyIconW(NIM_ADD, &mut nid) != 0;
+            let mut retry = std::time::Instant::now();
             WINDOW.store(hwnd as usize,std::sync::atomic::Ordering::Release);
             SetTimer(hwnd, TIMER_WATCH_MIN, 200, null());
 
@@ -474,6 +487,14 @@ mod win {
                 l_private: 0,
             };
             while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+                if msg.message == WM_READD_ICON {
+                    registered = false;
+                    retry = std::time::Instant::now();
+                }
+                if !registered && std::time::Instant::now() >= retry {
+                    registered = Shell_NotifyIconW(NIM_ADD, &mut nid) != 0;
+                    retry = std::time::Instant::now() + std::time::Duration::from_secs(3);
+                }
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }

@@ -16,7 +16,12 @@
   <div class="hud left"><button id="obj-connect" class="hud-link connection" type="button" title="Connections"><i></i><span id="signal"></span></button><span class="sep">·</span><select id="project-select" class="project-select" aria-label="Project club"><option value="global">Global</option></select><span class="sep">·</span><div class="switch mode-switch" role="group" aria-label="Club mode"><button id="mode-research" class="on" type="button">Research</button><button id="mode-coding" type="button">Coding</button></div><span class="sep">·</span><span id="count"></span><span class="sep">·</span><button id="hud-board" class="hud-link" type="button">Board <b id="board-count">0</b></button><span class="sep" id="chat-sep">·</span><button id="hud-chat" class="hud-link" type="button">Chat</button></div>
   <div class="hud right"><button id="guide-btn" class="hud-pill" type="button" title="How to use Nightshift">Guide</button><button id="hints" class="hud-pill" aria-pressed="false" title="Show clickable labels on room objects">Labels</button><button id="mini-btn" type="button" title="Mini corner mode (bottom-right above taskbar)">↘</button><button id="mute-btn" aria-pressed="false" title="Mute or unmute sound effects"></button><div class="nav"><button id="minus" aria-label="Zoom out">−</button><button id="reset" title="Reset zoom">100%</button><button id="plus" aria-label="Zoom in">+</button></div></div>
   <button id="mini-expand" class="mini-expand" type="button" title="Expand Nightshift to full screen">↗ Expand</button>
-  <button id="room-menu" type="button" aria-haspopup="dialog"><i></i><b>Clubroom</b><span id="room-count">Room tools</span></button>
+  <nav id="room-tools" aria-label="Clubroom tools">
+    <button id="room-menu" type="button" aria-haspopup="dialog"><i></i>All tools ▾</button>
+    <button id="quick-qa" type="button">QA bench</button>
+    <button id="quick-files" type="button">Gallery</button>
+    <button id="quick-sessions" type="button">Sessions <span id="room-count"></span></button>
+  </nav>
   <aside id="practice" hidden aria-label="Practice controls"></aside>
   <aside id="chat-drawer" class="chat-drawer" hidden>
     <div class="chat-head"><div><b>Live Chat</b><span id="chat-thread" class="meta"></span></div><button id="chat-close" aria-label="Close">×</button></div>
@@ -51,7 +56,8 @@
       <div class="conn-card-head"><h3>OpenCode Plugin</h3><span class="meta" id="oc-badge"></span></div>
       <p>Install once, run <b>/reload</b> in OpenCode, then type <b>/nightshift</b> when you want a chat to connect.</p>
       <div class="conn-btns"><button id="oc-connect" class="btn-primary" type="button">Connect OpenCode</button><button id="oc-disconnect" class="btn-ghost" type="button">Disconnect</button></div>
-      <p id="oc-action" class="conn-msg"></p>
+      <p id="receipt" class="conn-msg"></p>
+      <p id="oc-action" class="conn-msg" role="status"></p>
     </div>
     <div class="conn-card conn-wide">
       <div class="conn-card-head"><h3>Offline Character Voices</h3><span class="meta" id="voice-state"></span></div>
@@ -71,10 +77,36 @@
 </article></dialog>
 
 <dialog id="club-dialog"><div class="bar"><h2>Club Roster</h2><div class="bar-right"><div class="switch" id="club-tabs"><button id="tab-visual" class="on" type="button">Visual</button><button id="tab-raw" type="button">Raw club.md</button></div><button id="club-close" aria-label="Close">×</button></div></div><article class="club-editor">
-<p class="club-hint">Assign a role and job to each desk. Saving updates the room and syncs <code>/nightshift</code> to Antigravity and OpenCode.</p>
+<p class="club-hint">Choose a model for each app. Antigravity selects by tier. Inherit uses that app’s lead model. Read only blocks edits, shell and delegation.</p>
+<template id="club-models">
+  <option value="">Inherit lead model</option>
+  <optgroup label="OpenAI">
+    <option value="openai/gpt-6.3-astra">GPT-6.3 Astra</option>
+    <option value="openai/gpt-6.3-astra-fast">GPT-6.3 Astra Fast</option>
+    <option value="openai/gpt-6.2-sol">GPT-6.2 Sol</option>
+    <option value="openai/gpt-6.2-sol-fast">GPT-6.2 Sol Fast</option>
+    <option value="openai/gpt-6.1-terra">GPT-6.1 Terra</option>
+    <option value="openai/gpt-6.1-terra-fast">GPT-6.1 Terra Fast</option>
+    <option value="openai/gpt-6-luna">GPT-6 Luna</option>
+    <option value="openai/gpt-6-luna-fast">GPT-6 Luna Fast</option>
+  </optgroup>
+  <optgroup label="OpenCode">
+    <option value="opencode/deepseek-v4.1-flash-free">DeepSeek V4.1 Flash 1214 Free</option>
+    <option value="opencode/muse-ember-1.1-free">Muse Ember 1.1 Free</option>
+    <option value="opencode/flint-v1.1-free">Flint 1.1 Free</option>
+    <option value="opencode/hy4-flash-free">Hy4.1 Flash Free</option>
+    <option value="opencode/iceman-free">Iceman Free</option>
+    <option value="opencode/nemotron-3.5-super-vl-free">Nemotron 3.5 Super VL Free</option>
+    <option value="opencode/mimo-v2.6-flash-free">MiMo V2.6 Flash Free</option>
+    <option value="opencode/nemotron-3.5-lightning-free">Nemotron 3.5 Lightning Free</option>
+    <option value="opencode/big-pickle">Big Pickle</option>
+  </optgroup>
+  <option value="custom">Custom model ID…</option>
+</template>
 <div id="club-visual">
   <div class="club-bar-row">
     <div class="floor-tabs"><button id="cf-0" class="on" type="button">Floor 1</button><button id="cf-1" type="button">Floor 2</button></div>
+    <button id="club-team" class="btn-ghost" type="button" disabled>Fill both floors</button>
     <div class="switch" role="group" aria-label="Club mode"><button id="cm-research" class="on" type="button">Research</button><button id="cm-coding" type="button">Coding</button></div>
   </div>
   <div id="club-cards"></div>
@@ -83,7 +115,7 @@
   <p class="club-path" id="club-path"></p>
   <textarea id="club-md" spellcheck="false"></textarea>
 </div>
-<div class="club-actions"><button id="club-save" class="btn-primary">Save &amp; Sync /nightshift</button><button id="club-reset" class="btn-ghost">Reset default</button><span id="club-status"></span></div>
+<div class="club-actions"><button id="club-save" class="btn-primary">Save &amp; Sync /nightshift</button><button id="club-reset" class="btn-ghost">Reset default</button><button id="club-undo" type="button" class="btn-ghost" hidden>Undo preset</button><span id="club-status"></span></div>
 </article></dialog>
 
 <dialog id="board-dialog"><div class="bar"><h2>Club Message Board</h2><div class="bar-right"><div class="switch"><button id="btab-feed" class="on" type="button">Board</button><button id="btab-raw" type="button">progress.md</button></div><button id="board-close" aria-label="Close">×</button></div></div><article class="board-wrap">
@@ -93,9 +125,22 @@
     <div id="thread-list" class="thread-list"></div>
   </div>
   <div class="feed-col">
-    <div class="thread-head"><b id="thread-title"># General</b><div class="thread-head-actions"><button id="set-active-thread" class="btn-ghost" type="button" hidden>Use this thread</button><span id="active-thread-badge" class="active-pill"><i></i>Active</span><button id="recap-thread" class="btn-ghost" type="button">Recap</button><button id="copy-thread-md" class="btn-ghost" type="button">Copy</button><button id="board-clear" class="btn-ghost btn-danger" type="button">Clear</button><button id="rename-thread" class="btn-ghost" type="button" hidden>Rename</button><button id="delete-thread" class="btn-ghost btn-danger" type="button" hidden>Delete</button></div></div>
-    <input id="board-search" class="board-search" type="search" placeholder="Search posts, files, commands…" autocomplete="off">
-    <div id="board-filters" class="board-filters"></div>
+    <div class="thread-head"><b id="thread-title"># General</b><div class="thread-head-actions">
+      <button id="set-active-thread" class="btn-ghost" type="button" hidden>Send updates here</button>
+      <span id="active-thread-badge" class="active-pill" title="New agent updates go to this thread"><i></i>Live thread</span>
+      <button id="recap-thread" class="btn-ghost" type="button">Recap</button>
+      <details id="thread-options"><summary class="btn-ghost">More ▾</summary><div>
+        <button id="copy-thread-md" type="button">Copy Markdown</button>
+        <button id="rename-thread" type="button" hidden>Rename thread</button>
+        <button id="board-clear" class="btn-danger" type="button">Clear thread</button>
+        <button id="delete-thread" class="btn-danger" type="button" hidden>Delete thread</button>
+      </div></details>
+    </div></div>
+    <div id="board-filters">
+      <input id="board-search" class="board-search" type="search" placeholder="Search tasks, files, commands…" aria-label="Search board" autocomplete="off">
+      <select id="board-state" aria-label="Show tasks or notes"></select>
+      <select id="board-member" aria-label="Filter by member"></select>
+    </div>
     <div id="board-feed" class="board-feed"></div>
     <form id="board-form" class="board-form">
       <select id="post-agent" aria-label="Member"></select>
@@ -186,8 +231,9 @@
   <div id="guide-cmds" hidden>
     <p class="club-hint">Handy commands and window shortcuts:</p>
     <div class="cmd-list">
-      <div class="cmd-row"><code>/nightshift</code><span>Connect the current Antigravity or OpenCode chat to your active thread.</span></div>
-      <div class="cmd-row"><code>/nightshift #Thesis</code><span>Connect and log all updates from this chat into the <b># Thesis</b> thread.</span></div>
+      <div class="cmd-row"><code>/nightshift</code><span>Connect to the Coding team.</span></div>
+      <div class="cmd-row"><code>/nightshift research</code><span>Switch to the Research team.</span></div>
+      <div class="cmd-row"><code>/nightshift research #Thesis</code><span>Use the Research team in the <b># Thesis</b> thread.</span></div>
       <div class="cmd-row"><code>/nightshift off</code><span>Detach this chat from Nightshift (other chats stay connected).</span></div>
       <div class="cmd-row"><code>↘ Mini mode</code><span>Dock a small always-on-top clubroom in the bottom-right corner above the taskbar.</span></div>
       <div class="cmd-row"><code>Minimize (_)</code><span>Minimizes normally to the taskbar; closing (<code>×</code>) keeps logging quietly in the system tray.</span></div>
@@ -199,7 +245,7 @@
 <dialog id="img-lightbox" class="lightbox"><img id="lightbox-img" src="avatar0.png" alt="Preview"><button id="lightbox-close" aria-label="Close">×</button></dialog>
 
 <dialog id="station" aria-labelledby="station-title">
-  <div class="bar"><button type="button" id="station-home" aria-label="Room menu">☷</button><h2 id="station-title">Clubroom</h2><button type="button" id="station-close" aria-label="Close">×</button></div>
+  <div class="bar"><button type="button" id="station-home">All tools</button><h2 id="station-title">Clubroom</h2><button type="button" id="station-close" aria-label="Close">×</button></div>
   <article id="station-body"></article><div id="station-message" role="status"></div>
 </dialog>
 <script src="antics.js"></script><script src="office.js"></script><script src="room.js"></script></body></html>

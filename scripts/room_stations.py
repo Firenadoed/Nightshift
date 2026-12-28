@@ -1,7 +1,7 @@
 """Build a fresh, layered LibreSprite project for the extended room.
 
-Run without arguments to pack a new source; open it in LibreSprite to finish the
-lights, then run with the saved .aseprite path to export the browser layers.
+Run with Sprites/StudyHall.aseprite to export the current hand-edited layout.
+Without arguments this packs a fresh copy of the original station study.
 Never overwrites a source project. Coordinates use the new 576x360 frame.
 """
 import sys
@@ -18,7 +18,7 @@ names = ['Extended floor', 'Walls and furniture', 'Terminal', 'QA bench',
          'Inbox', 'Field notebook', 'Art rail', 'Plants', 'Signals']
 
 
-def scene(night, frame):
+def scene(night, frame, old=None):
     layers = [Image.new('RGBA', (W, H)) for _ in names]
     d = ImageDraw.Draw(layers[0])
     tile, seam, edge = ('#a19ac9','#8078aa','#615884') if night else ('#dad9d0','#aaa9ad','#807f9b')
@@ -35,7 +35,7 @@ def scene(night, frame):
         d.polygon([(x,218),(x,133),(x+sign*37,117),(x+sign*37,201)],wall,ink)
         for y, col in [(134,ink),(138,'#91566a'),(212,edge),(216,ink)]:
             d.line((x,y,x+sign*37,y-16),col,2)
-    old = Image.open(public / f'room{night}.png').convert('RGBA')
+    if old is None:old = Image.open(public / f'room{night}.png').convert('RGBA')
     # Drop the old front fascia where the new floor continues.
     for x in range(old.width):
         line = round(311-abs(x-260)*.434)
@@ -153,7 +153,8 @@ def export(path):
     assert unpack_from('<I5H',data)==(len(data),0xa5e0,8,W,H,32)
     pos=128
     prev={}
-    leds=Image.new('RGBA',(48*4,48*2))
+    visible=[]
+    leds=Image.new('RGBA',(40*4,24*2))
     for f in range(8):
         size,magic,count,ms=unpack_from('<IHHH',data,pos)
         assert magic==0xf1fa
@@ -163,15 +164,18 @@ def export(path):
             size,t=unpack_from('<IH',data,pos)
             z=data[pos+6:pos+size]
             pos+=size
+            if t==0x2004:
+                visible.append(bool(unpack_from('<H',z)[0]&1))
             if t!=0x2005: continue
             n,x,y,opacity,kind=unpack_from('<HhhBH',z)
             img=prev[unpack_from('<H',z,16)[0],n] if kind==1 else Image.frombytes('RGBA',unpack_from('<HH',z,16),decompress(z[20:]) if kind==2 else z[20:])
             prev[f,n]=img
+            if not visible[n]: continue
             composite.alpha_composite(img,(x,y))
             if n==8:
                 signals=Image.new('RGBA',(W,H))
                 signals.paste(img,(x,y))
-                leds.paste(signals.crop((379,63,427,111)),(f%4*48,f//4*48))
+                leds.paste(signals.crop((356,189,396,213)),(f%4*40,f//4*24))
         if f%4==0:
             composite.save(public/f'studio{f//4}.png')
     assert len(prev)==72 and pos==len(data)

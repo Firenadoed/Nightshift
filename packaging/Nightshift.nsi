@@ -4,7 +4,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "1.1.0"
+  !define VERSION "1.2.1"
 !endif
 
 !define APPNAME "Nightshift"
@@ -65,15 +65,28 @@ BrandingText "${APPNAME} - a local agent activity viewer"
   !insertmacro ${operation} "LICENSE-linenoise"
 !macroend
 
+!macro RequireClosed
+  IfFileExists "$INSTDIR\Nightshift.exe" 0 closed
+  retry:
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\Nightshift.exe", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r0'
+    StrCmp $0 -1 busy
+    System::Call 'kernel32::CloseHandle(p r0)'
+    Goto closed
+  busy:
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Close Nightshift from the tray and check write access to $INSTDIR, then retry." /SD IDCANCEL IDRETRY retry
+    Abort
+  closed:
+!macroend
+
 Section "Install"
   SetOutPath "$INSTDIR"
-  ; Stop a running copy so files can be replaced.
-  nsExec::ExecToLog 'taskkill /IM Nightshift.exe /F'
+  !insertmacro RequireClosed
 
   File /oname=Nightshift.exe "..\target\release\nightshift.exe"
   File "icon.ico"
   File "..\README.md"
   File "..\LICENSE"
+  File "..\dist\portable\THIRD-PARTY.txt"
 
   SetOutPath "$INSTDIR\connector"
   File "..\connector\index.ts"
@@ -98,13 +111,14 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
-  nsExec::ExecToLog 'taskkill /IM Nightshift.exe /F'
+  !insertmacro RequireClosed
   Delete "$SMPROGRAMS\${APPNAME}.lnk"
   Delete "$DESKTOP\${APPNAME}.lnk"
   Delete "$INSTDIR\Nightshift.exe"
   Delete "$INSTDIR\icon.ico"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\THIRD-PARTY.txt"
   Delete "$INSTDIR\Uninstall.exe"
   Delete "$INSTDIR\connector\index.ts"
   RMDir "$INSTDIR\connector"

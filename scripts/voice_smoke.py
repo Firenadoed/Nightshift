@@ -9,13 +9,14 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     log = root/'session/.system_generated/logs/transcript.jsonl'
     log.parent.mkdir(parents=True)
     log.touch()
-    env = dict(os.environ, NIGHTSHIFT_BRAIN=tmp, NIGHTSHIFT_CLUB=str(root/'club.md'),
+    env = dict(os.environ, USERPROFILE=tmp,LOCALAPPDATA=tmp,XDG_CONFIG_HOME=tmp,NIGHTSHIFT_BRAIN=tmp, NIGHTSHIFT_CLUB=str(root/'club.md'),
                NIGHTSHIFT_PROGRESS=str(root/'progress.md'), NIGHTSHIFT_PORT='5187')
     bin_path = os.environ.get('NIGHTSHIFT_BIN') or 'Nightshift.exe'
     server = subprocess.Popen([bin_path, '--no-open'], env=env)
     try:
         browser = pw.chromium.launch(channel='msedge')
         page = browser.new_page()
+        page.route('**/*',lambda route:route.continue_())
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.goto(url, wait_until='domcontentloaded')
