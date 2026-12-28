@@ -24,17 +24,25 @@ fn save(owners: &HashMap<String, String>) -> bool {
 }
 thread_local! {
     static ROOT: RefCell<Option<String>> = const { RefCell::new(None) };
+    static FOLDER: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-pub struct Scope(Option<String>);
+pub struct Scope(Option<String>, Option<String>);
 impl Drop for Scope {
     fn drop(&mut self) {
         ROOT.set(self.0.take());
+        FOLDER.set(self.1.take());
     }
 }
 
 pub fn enter(project: String) -> Scope {
-    Scope(ROOT.replace(Some(project)))
+    Scope(ROOT.replace(Some(project)), FOLDER.replace(None))
+}
+
+// A global room still has distinct working directories. Keep their identity
+// separate from storage routing, which must only use registered roots.
+pub fn folder() -> String {
+    FOLDER.with_borrow(Clone::clone).unwrap_or_else(current)
 }
 
 pub fn scoped() -> Option<String> {
@@ -167,6 +175,11 @@ fn route_input(state: &State, input: &Value, harness: &str, connect: bool) -> Op
     }
     drop(owners);
     let scope = enter(project.clone());
+    if project == "global" && std::path::Path::new(path).is_absolute()
+        && !path.chars().any(char::is_control) && path.len() <= 4096
+    {
+        FOLDER.set(Some(path.to_owned()));
+    }
     let routed = if project == active {
         state.clone()
     } else {

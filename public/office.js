@@ -69,9 +69,8 @@ const statusLabels={
   disconnected:'Disconnected',failed:'Failed',interrupted:'Interrupted',done:'Done',note:'Note'
 }
 const statusLabel=status=>Object.hasOwn(statusLabels,status)?statusLabels[status]:'Unknown'
-const shortName=i=>i>=6?character(i)[0]:cast[i%6][0].split(' ')[i%6===5?1:0]
-const name=i=>sample?shortName(i):(agent(i).label||desk(i).name)
-const tagName=i=>trim(i>=6?shortName(i):name(i),18)
+const name=i=>desk(i).name
+const tagName=i=>trim(name(i),18)
 const pad=n=>String(n).padStart(2,'0')
 const avatar=i=>`<img class="portrait" src="avatar${i%12}.png" alt="">`
 for(let k=0;k<6;k++){const img=new Image();img.src=`avatar${k}.png`}
@@ -181,7 +180,7 @@ $('voice-test').onclick=async()=>{
   out.textContent='Preparing sample…'
   const line=await phrase(j,{goal:'Literature review',method:'looking through research papers'},'sample')
   if(line)memory.set('sample',{line})
-  out.textContent=`${line?'SmolLM2':'Template'} · ${shortName(chosen)}: ${line||'I’m working on “Literature review” by looking through research papers.'}`
+  out.textContent=`${line?'SmolLM2':'Template'} · ${name(chosen)}: ${line||'I’m working on “Literature review” by looking through research papers.'}`
   button.disabled=false
 }
 talk.checked=localStorage.nightshiftTalk!=='off'
@@ -207,7 +206,7 @@ async function announce(old){
     if(useModel)memory.set(key,{time:now,line:generated})
     if(!talk.checked||sample||document.hidden||motionPausedAt!==null||!online||lastSpoken!==now||
        Math.floor(i/6)!==floor()||desk(i).id!==key||workLine(agent(i))!==line) return
-    speech.textContent=shortName(i)+': '+(voice.checked&&generated||line)
+    speech.textContent=name(i)+': '+(voice.checked&&generated||line)
     speech.dataset.desk=key
     seatNodes[j].node.append(speech)
     clearTimeout(speechTimer)
@@ -241,7 +240,8 @@ function draw(){
   $('cf-0').textContent=`Floor 1 · ${floorTitle(0,mode)}`
   $('cf-1').textContent=`Floor 2 · ${floorTitle(1,mode)}`
   $('floor-tag').textContent=`Floor ${f+1} → ${2-f}`
-  $('recess-tag').textContent=breaks?'Pause recess':'Start recess'
+  $('recess-tag').textContent=stillOffice()?'Recess paused by display settings':breaks?'Pause recess':'Start recess'
+  $('obj-recess').disabled=stillOffice()
   $('world').style.setProperty('--room',f?'url(midnight-studio.png)':'url(studio0.png)')
   $('world').dataset.floor=f
   // Seats are built once and updated in place so CSS animations don't reset.
@@ -272,8 +272,7 @@ function draw(){
     node.style.setProperty('--stature',stature(j))
     node.className='seat '+(j<3?'far ':'near ')+state
     node.dataset.marker=/approval|input|permission/i.test(a.events[0]?.text||'')?'approval':'blocked'
-    const title=f?`${shortName(i)} · ${name(i)}`:name(i)
-    node.title=`${title}: ${statusLabel(a.status)}`
+    node.title=`${name(i)}: ${statusLabel(a.status)}`
     node.setAttribute('aria-label',node.title)
     seatNodes[j].name.textContent=tagName(i)
     if(a.status==='working'){
@@ -296,19 +295,33 @@ function draw(){
 let detailsKey
 function renderDetails(){
   const a=agent(chosen),ev=a.events,d=desk(chosen),scene=queue[chosen][0]
-  const key=JSON.stringify([chosen,sample,a,d,scene])
+  const runtime=sample?null:window.nsRuntime?.(d.id)
+  const actual=typeof runtime?.model==='string'?runtime.model:''
+  const assigned=d.model||''
+  // A provider/model ID must be identical; tiers and variants aren't inferred.
+  const reported=actual+(runtime?.variant?`#${runtime.variant}`:'')
+  const [assignedModel,assignedVariant]=assigned.split('#')
+  const match=actual.includes('/')&&actual===assignedModel&&(!assignedVariant||assignedVariant===runtime?.variant)
+  const key=JSON.stringify([chosen,sample,a,d,scene,runtime,match,stillOffice()])
   if(key===detailsKey)return
   detailsKey=key
-  const sub=!sample&&a.label&&a.label!==d.name?` · ${d.name}`:` · ${d.id}`
+  const sub=!sample&&a.label&&a.label!==d.name?` · ${a.label}`:` · ${d.id}`
   const work=sample?'':workLine(a)
   $('details').innerHTML=`<div class="profile">${avatar(chosen)}<div><h3>${esc(name(chosen))}</h3><div class="row"><span class="badge ${esc(a.status)}"><i></i>${statusLabel(a.status)}</span><span class="meta">Desk ${pad(chosen+1)}${esc(sub)}</span></div></div></div>
   ${d.job?`<h4>CLUB JOB</h4><p class="job-line">${esc(d.job)}</p>`:''}
-  ${reservedDesk(d)?`<p class="job-line">${d.scope==='read only'?'Read only':'Job only'} · ${esc(deskModels(d))}</p>`:''}
+  ${reservedDesk(d)?`<p class="job-line">${d.scope==='read only'?'Read only':'Job only'}</p>`:''}
+  <h4>MODEL</h4>
+  <dl class="desk-models">
+    <dt>Assigned OpenCode</dt><dd>${esc(assigned||'Inherit lead model')}</dd>
+    <dt>Assigned Antigravity</dt><dd>${{flash:'Flash',pro:'Pro'}[d.ag_model]||'Inherit lead tier'}</dd>
+    <dt>Reported runtime</dt><dd>${esc(reported||'Not reported')}${match?'<span class="model-match"><span aria-hidden="true">✓</span> Exact match</span>':''}
+    ${actual&&Number.isFinite(runtime.time)&&runtime.time>0?`<small>Last seen ${esc(formatDateTime(runtime.time))}</small>`:''}</dd>
+  </dl>
   <h4>${sample?'ASSIGNMENT':'LATEST SIGNAL'}</h4><p id="task"></p>
-  ${work?`<p class="work-line">${shortName(chosen)}: ${esc(work)}</p>`:''}
+  ${work?`<p class="work-line">${esc(name(chosen))}: ${esc(work)}</p>`:''}
   <div class="bio"><b>${character(chosen)[0]}</b>${heights[chosen]?` · ${heights[chosen]} cm`:''}<br>${character(chosen)[1]}<p>${character(chosen)[2]}</p><button id="scene">▶ Play character scene</button></div>
   <div class="feed"><h2>${icon('camera')} Work snapshots</h2></div>`
-  $('scene').disabled=!sample&&a.status!=='idle'
+  $('scene').disabled=stillOffice()||!sample&&a.status!=='idle'
   if(!sample)window.roomDesk?.(d.id)
   $('scene').textContent=`▶ ${sceneSets[chosen][scene][0]} · Play scene`
   $('scene').onclick=()=>{
@@ -336,9 +349,13 @@ function drawConnections(){
   const ocActive=!!data.connections?.opencode_active
   const apiActive=!!data.connections?.api_active
   const plugin=!!data.connections?.plugin
+  const pluginStatus=data.connections?.plugin_status
+  const update=pluginStatus==='outdated'||pluginStatus==='unreadable'
+  const reload=pluginStatus==='current'&&data.connections.plugin_last_protocol!==null&&
+    data.connections.plugin_last_protocol!==data.connections.plugin_expected_protocol
   const activeNames=[opted?'Antigravity':'',ocActive?'OpenCode':'',apiActive?'API':''].filter(Boolean)
   const connState=sample?'#bba5ff':!online?'#ffb363':activeNames.length?'#63e7bc':'#a894ff'
-  $('signal').textContent=sample?'Demo · Connections':!online?'Offline · Connections':data.connections?.storage_error?'Save failed':activeNames.length?activeNames.join(' + '):'Connect a tool'
+  $('signal').textContent=sample?'Demo · Connections':!online?'Offline · Connections':data.connections?.storage_error?'Save failed':update?'Connector update available':reload?'Reload OpenCode':activeNames.length?activeNames.join(' + '):'Connect a tool'
   const receipt=data.connections?.last_receipt
   $('receipt').textContent=data.connections?.storage_error||`${data.project==='global'?'Global · opt in each conversation':'Project · matching folders connect automatically'} · ${receipt?'Last receipt '+new Date(receipt).toLocaleTimeString():'No receipt yet'} · ${data.connections?.ignored||0} ignored`
   $('obj-connect').style.setProperty('--state',connState)
@@ -366,8 +383,9 @@ function drawConnections(){
   $('h-ag').className='harness-pill '+(opted?'active':data.connections?.folders?'ready':'')
   $('ag').textContent=opted?`Connected (${opted} ${opted===1?'session':'sessions'})`:(data.connections?.folders?'Standby · run /nightshift':'Waiting for /nightshift')
   $('h-oc').className='harness-pill '+(ocActive?'active':plugin?'ready':'')
-  $('oc').textContent=ocActive?'Connected via /nightshift':plugin?'Plugin ready · run /nightshift':'Not installed'
-  $('oc-badge').textContent=plugin?'Installed':'Not installed'
+  $('oc').textContent=update?'Update available · install the bundled connector':reload?'New file installed · run /reload in OpenCode':
+    ocActive?'Connected via /nightshift':plugin?'Plugin ready · run /nightshift':'Not installed'
+  $('oc-badge').textContent=update?'Update available':reload?'Reload needed':plugin?'Installed':'Not installed'
   $('h-api').className='harness-pill '+(apiActive?'active':'')
   $('h-api-state').textContent=apiActive?'Receiving updates':'Idle'
   const sc=$('session-chips')
@@ -381,7 +399,7 @@ function drawConnections(){
     }
     sc.append(chip)
   }
-  $('oc-connect').textContent=plugin?'Reinstall plugin':'Connect OpenCode'
+  $('oc-connect').textContent=update?'Update plugin':plugin?'Reinstall plugin':'Connect OpenCode'
   $('oc-disconnect').hidden=!plugin
 }
 
@@ -808,9 +826,31 @@ function checkStatusAlerts(oldData){
 }
 
 // Club Message Board (progress.md)
-let boardPosts=[],boardThreads=[],activeThread='General',selectedThread='General',boardFilter='all',boardQuery='',boardTab='feed',lastBoardCount=-1
+let boardPosts=[],boardThreads=[],activeThread='General',selectedThread='General',selectedOrder=null,boardFilter='all',boardQuery='',boardTab='feed',lastBoardCount=-1
 const openPosts=new Set()
 const openOrders=new Map()
+const openFolders=new Map()
+const orderId=p=>p.order_id==null||p.order_id===''?null:String(p.order_id)
+const postThread=p=>p.thread||'General'
+const postCwd=p=>typeof p?.cwd==='string'?p.cwd.trim():''
+function folderKey(path){
+  const normalized=path.replaceAll('\\','/').replace(/\/+$/,'')||'/'
+  return /^(?:[a-z]:|\/\/)/i.test(normalized)?normalized.toLowerCase():normalized
+}
+const orderCwd=g=>postCwd(g.root)||g.posts.map(postCwd).find(Boolean)||data.project||'global'
+const orderTitle=g=>g.root?taskTitle(g.root,g.posts):`Order #${g.id}`
+const selectedPosts=()=>selectedOrder!==null?boardPosts.filter(p=>orderId(p)===selectedOrder):
+  selectedThread==='__all__'?boardPosts:boardPosts.filter(p=>postThread(p)===selectedThread)
+window.nsSelectBoardOrder=(id,thread='General')=>{
+  const group=id==null?null:groupOrders(boardPosts).find(g=>g.id===String(id))
+  selectedOrder=group?.id??null
+  selectedThread=group?postThread(group.root||group.latest):thread
+  if(group){
+    openFolders.set(folderKey(orderCwd(group)),true)
+    openOrders.set(group.key,true)
+  }
+  resetBoardFilters();renderThreads();renderBoard()
+}
 function editedFiles(p){
   return [...new Set((p.details||[]).filter(d=>d.startsWith('FILE:')&&!d.startsWith('FILE: Read '))
     .map(d=>d.replace(/^FILE:\s*(?:Edited |Editing |Writing |Generated )?/,'').replaceAll('\\','/').trim()).filter(Boolean))]
@@ -818,10 +858,12 @@ function editedFiles(p){
 function groupOrders(posts){
   const groups=new Map()
   for(const p of posts){
-    const key=JSON.stringify([p.thread,p.order_id||p.id])
-    if(!groups.has(key))groups.set(key,{key,posts:[],latest:p})
+    const id=orderId(p)
+    const key=id===null?`post:${p.id}`:`order:${id}`
+    if(!groups.has(key))groups.set(key,{key,id,posts:[],latest:p})
     const group=groups.get(key)
     group.posts.push(p)
+    if(p.time>group.latest.time)group.latest=p
     if(p.kind==='order')group.root=p
     if(p.pinned)group.pinned=true
   }
@@ -851,17 +893,30 @@ function populatePostAgents(){
 }
 function renderThreads(){
   const list=$('thread-list')
+  const focused=list.contains(document.activeElement)?document.activeElement.dataset.navKey:null
+  const {scrollTop,scrollLeft}=list
   list.replaceChildren()
-  const groups=groupOrders(boardPosts),counts=new Map()
+  const groups=groupOrders(boardPosts),counts=new Map(),folders=new Map()
   for(const g of groups){
-    const name=g.latest.thread||'General'
-    counts.set(name,(counts.get(name)||0)+1)
+    for(const thread of new Set(g.posts.map(postThread)))counts.set(thread,(counts.get(thread)||0)+1)
+    if(g.id===null)continue
+    const path=orderCwd(g),key=folderKey(path)
+    if(!folders.has(key))folders.set(key,{path,orders:[]})
+    folders.get(key).orders.push(g)
+  }
+  const navigate=(thread,id=null)=>{
+    selectedOrder=id;selectedThread=thread
+    if(id!==null)openOrders.set(`order:${id}`,true)
+    resetBoardFilters();renderThreads();renderBoard()
   }
   const addRow=(key,label,count,isActive,mini=false)=>{
     const b=document.createElement('button')
-    b.type='button';b.className='thread-item'+(mini?' mini':'')+(selectedThread===key?' on':'')
+    const selected=selectedOrder===null&&selectedThread===key
+    b.type='button';b.className='thread-item'+(mini?' mini':'')+(selected?' on':'')
+    b.dataset.navKey=`thread:${key}`
+    if(selected)b.setAttribute('aria-current','true')
     b.innerHTML=`<span class="tname">${isActive?'<i></i>':''}${esc(label)}</span><span class="tcount">${count}</span>`
-    b.onclick=()=>{selectedThread=key;resetBoardFilters();renderThreads();renderBoard()}
+    b.onclick=()=>navigate(key)
     list.append(b)
   }
   addRow('__all__','All threads',groups.length,false)
@@ -871,9 +926,61 @@ function renderThreads(){
   for(const m of minis){
     addRow(m.name,'↳ '+displayThreadName(m.name),counts.get(m.name)||0,m.name===activeThread,true)
   }
+  if(folders.size){
+    const heading=document.createElement('div')
+    heading.className='board-folder-heading'
+    heading.textContent='Orders by folder'
+    list.append(heading)
+    const active=folderKey(data.project||'global')
+    const projects=Array.isArray(data.projects)?data.projects:[]
+    for(const [key,{path,orders}] of [...folders].sort((a,b)=>
+      Number(b[0]===active)-Number(a[0]===active)||b[1].orders[0].latest.time-a[1].orders[0].latest.time)){
+      const label=path==='global'?'Global club':projects.find(p=>folderKey(p.path)===key)?.name||
+        path.replace(/[\\/]+$/,'').split(/[\\/]/).pop()||path
+      const folder=document.createElement('details')
+      folder.className='board-folder'
+      folder.open=openFolders.get(key)??(key===active||orders.some(g=>g.id===selectedOrder)||folders.size===1)
+      folder.ontoggle=()=>{if(folder.isConnected)openFolders.set(key,folder.open)}
+      const summary=document.createElement('summary')
+      summary.dataset.navKey=`folder:${key}`
+      summary.title=path
+      summary.innerHTML=`<span>${esc(label)}</span><span class="tcount">${orders.length}</span>`
+      const entries=document.createElement('div')
+      entries.className='board-folder-orders'
+      for(const g of orders.sort((a,b)=>b.latest.time-a.latest.time)){
+        const button=document.createElement('button'),selected=selectedOrder===g.id
+        button.type='button';button.className=`thread-item folder-order${selected?' on':''}`
+        button.dataset.navKey=`order:${g.id}`
+        if(selected)button.setAttribute('aria-current','true')
+        const title=orderTitle(g),status=g.root?statusLabel(g.root.status):'Updates'
+        button.title=`${title} · #${g.id}`
+        button.innerHTML=`<strong>${esc(title)}</strong><small>${esc(status)} · ${esc(dayLabel(g.latest.time))}</small>`
+        button.onclick=()=>navigate(postThread(g.root||g.latest),g.id)
+        entries.append(button)
+      }
+      folder.append(summary,entries)
+      list.append(folder)
+    }
+  }
+  // Keep the original thread names for bookmarks and notes without listing
+  // each order twice in the primary folder navigation.
+  let archive
+  if(projects.length && folders.size){
+    archive=document.createElement('details')
+    archive.className='board-folder'
+    const key='threads:'+data.project
+    archive.open=openFolders.get(key)??false
+    archive.ontoggle=()=>{if(archive.isConnected)openFolders.set(key,archive.open)}
+    const summary=document.createElement('summary')
+    summary.textContent=`Named threads (${projects.length})`
+    archive.append(summary);list.append(archive)
+  }
   for(const t of projects){
     addRow(t.name,'# '+t.name,counts.get(t.name)||0,t.name===activeThread)
+    if(archive)archive.append(list.lastElementChild)
   }
+  list.scrollTop=scrollTop;list.scrollLeft=scrollLeft
+  if(focused)[...list.querySelectorAll('[data-nav-key]')].find(el=>el.dataset.navKey===focused)?.focus({preventScroll:true})
 }
 let boardState='all'
 function resetBoardFilters(){
@@ -923,23 +1030,26 @@ $('board-dialog').addEventListener('click',e=>{
   if(!e.target.closest('#thread-options summary'))$('thread-options').open=false
 })
 function renderBoard(){
-  const inThread=selectedThread==='__all__'?boardPosts:boardPosts.filter(p=>(p.thread||'General')===selectedThread)
+  const inThread=selectedPosts(),groups=groupOrders(inThread)
+  const order=selectedOrder===null?null:groups[0]
   const curObj=boardThreads.find(t=>t.name===selectedThread)
   const curIsMini=curObj?isMiniThread(curObj):false
   const threadDisp=selectedThread==='__all__'?'All threads':curIsMini?`# General ↳ ${displayThreadName(selectedThread)}`:'# '+selectedThread
-  $('thread-title').textContent=threadDisp
+  $('thread-title').textContent=order?trim(orderTitle(order),90):threadDisp
+  $('thread-title').title=order?`${orderTitle(order)} · ${orderCwd(order)} · #${order.id}`:''
   $('board-clear').textContent=selectedThread==='__all__'?'Clear all threads':'Clear thread'
-  $('post-body').placeholder=selectedThread==='__all__'?`Write a note to #${activeThread}…`:`Write a note to ${displayThreadName(selectedThread)}…`
-  const isAct=selectedThread!=='__all__'&&selectedThread===activeThread
+  $('board-clear').hidden=!!order
+  $('post-body').placeholder=order?'Write a note on this order…':selectedThread==='__all__'?`Write a note to #${activeThread}…`:`Write a note to ${displayThreadName(selectedThread)}…`
+  const isAct=!order&&selectedThread!=='__all__'&&selectedThread===activeThread
   $('active-thread-badge').hidden=!isAct
-  $('set-active-thread').hidden=selectedThread==='__all__'||isAct
+  $('set-active-thread').hidden=!!order||selectedThread==='__all__'||isAct
   let moveBtn=$('toggle-mini-thread')
   if(!moveBtn){
     moveBtn=document.createElement('button')
     moveBtn.id='toggle-mini-thread';moveBtn.type='button';moveBtn.className='btn-ghost'
     $('copy-thread-md').after(moveBtn)
   }
-  if(selectedThread==='__all__'||selectedThread==='General'){
+  if(order||selectedThread==='__all__'||selectedThread==='General'){
     moveBtn.hidden=true
     $('rename-thread').hidden=true
     $('delete-thread').hidden=true
@@ -954,7 +1064,6 @@ function renderBoard(){
     }
   }
 
-  const groups=groupOrders(inThread)
   const states={all:'All',blocked:'Blocked',working:'In progress',limited:statusLabel('limited'),
     disconnected:statusLabel('disconnected'),failed:'Failed',interrupted:'Interrupted',done:'Done',notes:'Notes'}
   $('board-state').replaceChildren(...Object.entries(states).map(([key,label])=>{
@@ -970,7 +1079,7 @@ function renderBoard(){
   const q=boardQuery.trim().toLowerCase()
   const matches=p=>[p.role,p.agent,p.thread,p.body,...(p.details||[]),...(p.images||[])].join(' ').toLowerCase().includes(q)
   const list=groups.filter(g=>matchesBoardState(g,boardState)&&
-    (!q||g.posts.some(matches)||(g.root&&(`#${g.root.id} ${taskTitle(g.root,g.posts)}`).toLowerCase().includes(q)))&&
+    (!q||g.posts.some(matches)||(g.root&&(`#${g.id} #${g.root.id} ${orderTitle(g)}`).toLowerCase().includes(q)))&&
     (boardFilter==='all'||g.posts.some(p=>p.role===boardFilter)))
   if(!list.length){
     feed.innerHTML=q||boardFilter!=='all'||boardState!=='all'?'<div class="post-empty">No matches. <button class="btn-ghost">Reset filters</button></div>':'<div class="post-empty">No activity yet. Post a note below or start a connected session.</div>'
@@ -1052,10 +1161,10 @@ function renderBoard(){
     return el
   }
 
-  function makeOrder({key,root,posts,latest,pinned}){
+  function makeOrder({key,id,root,posts,latest,pinned}){
     const el=document.createElement('section')
     el.className='order-card'
-    el.dataset.order=root.order_id
+    if(id!==null)el.dataset.order=id
     const steps=posts.filter(p=>p!==root)
     const files=new Set(posts.flatMap(editedFiles)).size
     const visuals=new Set(posts.flatMap(p=>p.images||[])).size
@@ -1067,7 +1176,7 @@ function renderBoard(){
     const thread=selectedThread==='__all__'?` · #${esc(root.thread)}`:''
     el.innerHTML=`<button type="button" class="order-head">
       <span class="chevron" aria-hidden="true">▸</span>${avatar(root.desk_index)}
-      <span class="order-title"><small>${pinned?'★ ':''}#${root.id} · ${esc(root.role)}${thread}</small>
+      <span class="order-title"><small>${pinned?'★ ':''}#${esc(id??root.id)} · ${esc(root.role)}${thread}</small>
       <strong>${esc(title)}</strong>
       ${summary?`<small>${summary}</small>`:''}</span>
       <span class="order-meta"><span class="badge ${esc(root.status)}"><i></i>${status}</span>
@@ -1079,12 +1188,12 @@ function renderBoard(){
       head.setAttribute('aria-expanded',String(open))
       body.hidden=!open
       if(!open||body.childElementCount)return
-      if(root.details?.length||root.images?.length||root.pinned)body.append(makePostCard(root))
+      if(order||root.details?.length||root.images?.length||root.pinned)body.append(makePostCard(root))
       for(const step of steps)body.append(makePostCard(step))
       if(!body.childElementCount)body.textContent='Waiting for the first update…'
     }
-    const showUpdates=status==='Blocked'||(status!=='Done'&&list.length===1)
-    expand(Boolean(q||boardFilter!=='all'||(openOrders.get(key)??showUpdates)))
+    const showUpdates=order!==null||status==='Blocked'||(status!=='Done'&&list.length===1)
+    expand(Boolean(q||boardFilter!=='all'||(openOrders.get(key)??openOrders.get(JSON.stringify([postThread(root),id]))??showUpdates)))
     head.onclick=()=>{openOrders.set(key,body.hidden);expand(body.hidden)}
     return el
   }
@@ -1104,7 +1213,7 @@ function renderBoard(){
       feed.append(makeOrder(group))
       continue
     }
-    if(isCheckInPost(p)&&!p.pinned){
+    if(group.id===null&&isCheckInPost(p)&&!p.pinned){
       const slim=document.createElement('div')
       slim.className='post-slim'
       slim.innerHTML=`<img src="avatar${p.desk_index%12}.png" alt=""><span><b>${esc(p.role)}</b> ${esc(p.body)}</span><time title="${esc(formatDateTime(p.time))}">${formatShortTime(p.time)}</time>`
@@ -1114,14 +1223,19 @@ function renderBoard(){
     for(const post of group.posts)feed.append(makePostCard(post))
   }
 }
-async function loadBoard(keepSelection=false){
+let boardLoad=0
+async function loadBoard(keepSelection=false,signal){
+  const request=++boardLoad
   try{
-    const r=await fetch('/api/board')
+    const r=await fetch('/api/board',{signal})
+    if(!r.ok)return
     const j=await r.json()
+    if(request!==boardLoad||signal?.aborted)return
     boardPosts=j.posts||[]
     boardThreads=j.threads||[{name:'General',count:boardPosts.length}]
     activeThread=j.active_thread||'General'
-    if(!keepSelection||(selectedThread!=='__all__'&&!boardThreads.some(t=>t.name===selectedThread))){
+    if(!keepSelection||!boardPosts.some(p=>orderId(p)!==null&&orderId(p)===selectedOrder))selectedOrder=null
+    if(!keepSelection||(selectedOrder===null&&selectedThread!=='__all__'&&!boardThreads.some(t=>t.name===selectedThread))){
       selectedThread=activeThread
     }
     $('board-path').textContent=j.path||''
@@ -1412,16 +1526,16 @@ $('thread-form').onsubmit=async e=>{
   try{
     const r=await fetch('/api/board/thread',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread:name})})
     const j=await r.json().catch(()=>({}))
-    if(r.ok&&j.ok){inp.value='';resetBoardFilters();selectedThread=j.active_thread;await loadBoard(true)}
+    if(r.ok&&j.ok){inp.value='';resetBoardFilters();selectedOrder=null;selectedThread=j.active_thread;await loadBoard(true)}
   }finally{inp.disabled=false;inp.focus()}
 }
 $('set-active-thread').onclick=async()=>{
-  if(selectedThread==='__all__')return
+  if(selectedOrder!==null||selectedThread==='__all__')return
   const r=await fetch('/api/board/thread',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread:selectedThread})})
   if(r.ok)await loadBoard(true)
 }
 $('rename-thread').onclick=async()=>{
-  if(selectedThread==='__all__'||selectedThread==='General')return
+  if(selectedOrder!==null||selectedThread==='__all__'||selectedThread==='General')return
   const next=prompt('Rename thread:',selectedThread)
   if(!next||!next.trim()||next.trim()===selectedThread)return
   const r=await fetch('/api/board/thread/rename',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:selectedThread,to:next.trim()})})
@@ -1430,7 +1544,7 @@ $('rename-thread').onclick=async()=>{
   else $('board-status').textContent=j.error||'Rename failed.'
 }
 $('delete-thread').onclick=async()=>{
-  if(selectedThread==='__all__'||selectedThread==='General')return
+  if(selectedOrder!==null||selectedThread==='__all__'||selectedThread==='General')return
   if(!confirm(`Delete thread "#${selectedThread}" and its posts?`))return
   const r=await fetch('/api/board/thread/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread:selectedThread})})
   if(r.ok){selectedThread='General';await loadBoard(false)}
@@ -1449,10 +1563,11 @@ function applyChatPref(){
 }
 showChatToggle.onchange=()=>{localStorage.nightshiftChat=showChatToggle.checked?'on':'off';applyChatPref()}
 applyChatPref()
-async function loadChat(){
+async function loadChat(signal){
   try{
-    const r=await fetch('/api/chat')
+    const r=await fetch('/api/chat',{signal})
     const j=await r.json()
+    if(signal?.aborted)return
     $('chat-thread').textContent=j.active_thread?`#${j.active_thread}`:''
     const feed=$('chat-feed')
     feed.replaceChildren()
@@ -1481,8 +1596,9 @@ $('hud-chat').onclick=async()=>{
 }
 $('chat-close').onclick=()=>{$('chat-drawer').hidden=true}
 $('copy-thread-md').onclick=async()=>{
-  const list=selectedThread==='__all__'?boardPosts:boardPosts.filter(p=>(p.thread||'General')===selectedThread)
-  const heading=selectedThread==='__all__'?'# Nightshift Club Progress Log':`# ${selectedThread} — Nightshift Progress`
+  const list=selectedPosts()
+  const heading=selectedOrder!==null?`# Order #${selectedOrder} — Nightshift Progress`:
+    selectedThread==='__all__'?'# Nightshift Club Progress Log':`# ${selectedThread} — Nightshift Progress`
   const md=[heading,'',...[...list].reverse().map(p=>`### ${p.role} (\`${p.agent}\` · Desk ${pad(p.desk_index+1)} · ${p.status}) — ${format(p.time)}\n\n${p.body}\n`)].join('\n')
   const btn=$('copy-thread-md')
   try{
@@ -1496,7 +1612,7 @@ $('copy-thread-md').onclick=async()=>{
 }
 $('board-search').oninput=e=>{boardQuery=e.target.value;renderBoard()}
 $('recap-thread').onclick=()=>{
-  const inThread=selectedThread==='__all__'?boardPosts:boardPosts.filter(p=>(p.thread||'General')===selectedThread)
+  const inThread=selectedPosts()
   const todayKey=d=>{const x=new Date(d);return `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`}
   const today=todayKey(Date.now())
   const todayPosts=inThread.filter(p=>todayKey(p.time)===today&&!isCheckInPost(p))
@@ -1509,7 +1625,7 @@ $('recap-thread').onclick=()=>{
       else if(d.startsWith('CMD: '))cmds.add(d.slice(5))
     }
   }
-  const label=selectedThread==='__all__'?'All Threads':`#${selectedThread}`
+  const label=selectedOrder!==null?`Order #${selectedOrder}`:selectedThread==='__all__'?'All Threads':`#${selectedThread}`
   const dateStr=new Date().toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})
   const lines=[`# ${label} — Daily Recap (${dateStr})`,'']
   if(pinned.length){
@@ -1543,8 +1659,15 @@ $('board-form').onsubmit=async e=>{
   if(!body)return
   input.disabled=true
   try{
-    const thread=selectedThread==='__all__'?activeThread:selectedThread
-    const r=await fetch('/api/board',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent:$('post-agent').value,status:$('post-status').value,thread,source:'user',body})})
+    const order=selectedOrder===null?null:groupOrders(selectedPosts())[0]
+    const thread=order?postThread(order.root||order.latest):selectedThread==='__all__'?activeThread:selectedThread
+    const payload={agent:$('post-agent').value,status:$('post-status').value,thread,source:'user',body}
+    if(order){
+      payload.order_id=order.id
+      const cwd=orderCwd(order)
+      if(cwd!=='global')payload.cwd=cwd
+    }
+    const r=await fetch('/api/board',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
     if(r.ok){input.value='';resetBoardFilters();await loadBoard(true)}
     else $('board-status').textContent=(await r.json().catch(()=>({}))).error||'Could not save post.'
   }catch{$('board-status').textContent='No save confirmation. Check the board before retrying.'}
@@ -1555,12 +1678,13 @@ $('board-copy').onclick=async()=>{
   catch{$('board-status').textContent='Select and copy from the box above.'}
 }
 $('board-clear').onclick=async()=>{
+  if(selectedOrder!==null)return
   const thread=selectedThread,all=thread==='__all__'
   if(!confirm(`${all?'Clear all threads':`Clear this thread (#${thread})`}? This removes all its orders and notes from progress.md.`))return
   try{
     const r=await fetch('/api/board/clear',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(all?{}:{thread})})
     if(!r.ok)throw Error()
-    for(const key of openOrders.keys())if(all||JSON.parse(key)[0]===thread)openOrders.delete(key)
+    for(const group of groupOrders(boardPosts))if(all||group.posts.every(p=>postThread(p)===thread))openOrders.delete(group.key)
     resetBoardFilters()
     await loadBoard(true)
   }catch{alert('Could not clear the board. Please try again.')}
@@ -1592,6 +1716,7 @@ $('club-save').onclick=async()=>{
     const j=await r.json().catch(()=>({}))
     if(!r.ok||!j.ok)throw Error(j.error||`HTTP ${r.status}`)
     data.roster=j.roster
+    draw()
     $('club-undo').hidden=true
     $('club-status').textContent=j.synced?.ok?'Saved and synced. Run /nightshift for new assignments.':`Saved, sync failed: ${j.synced?.opencode?.error||j.synced?.antigravity?.error||'Check settings.'}`
   }catch(e){$('club-status').textContent=`Save failed: ${e.message}`}
@@ -1637,6 +1762,7 @@ document.onkeydown=e=>{
 
 // Recess is cosmetic: it never writes to the server or the signal history.
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+const stillOffice=()=>!!(window.nsPrefs?.static||window.nsPrefs?.text||reduced.matches)
 let breaks=localStorage.nightshiftBreaks!=='off'&&!reduced.matches
 // Feet on the two separate sofa cushions, library aisle, window, and front aisle.
 const quietSpots=[[340,150],[377,165],[412,221],[104,185],[201,254],[278,291]]
@@ -1660,7 +1786,6 @@ function preloadRecess(){
   loadSheet('midnight-antics.png')
   scenes.forEach((_,j)=>loadSheet(`antics${j}.png`))
 }
-preloadRecess()
 const resting=quietSpots.map(([x,y],j)=>{
   const node=document.createElement('button')
   node.className='walker quiet idle'
@@ -1707,13 +1832,13 @@ function syncRecess(){
   }
   resting.forEach((node,j)=>{
     const id=6*floor()+j
-    if(!breaks||agent(id).status!=='idle'){
+    if(stillOffice()||!breaks||agent(id).status!=='idle'){
       node.remove()
       return
     }
     node.classList.toggle('wandering',trips[0]?.id===id)
     node.style.width=`${8.4*stature(j)}%`
-    node.title=floor()?`${shortName(id)} · ${nightIdle[j]} · ${name(id)}`:`${name(id)} · ${quietNames[j]}`
+    node.title=`${name(id)} · ${floor()?nightIdle[j]:quietNames[j]}`
     node.setAttribute('aria-label',node.title)
     node.querySelector('.tag span').textContent=tagName(id)
     node.classList.toggle('selected',chosen===id)
@@ -1733,7 +1858,7 @@ function showBreaks(){
 }
 $('obj-recess').onclick=()=>{playSfx('cat');breaks=!breaks;localStorage.nightshiftBreaks=breaks?'on':'off';showBreaks()}
 function startTrip(now,requested){
-  if(trips.length)return
+  if(trips.length||stillOffice()||document.hidden)return
     const j=requested??nextIdle()
     if(j===undefined)return
     const id=floor()*6+j,far=j<3
@@ -1747,13 +1872,13 @@ function startTrip(now,requested){
     if(!queue[id].length)queue[id]=refill(sceneSets[id],row)
     const [title,line,partner,answer]=sceneSets[id][row]
     const reply=document.createElement('span')
-    reply.className='reply';reply.textContent=shortName(6*floor()+partner)+': '+answer
+    reply.className='reply';reply.textContent=name(6*floor()+partner)+': '+answer
     const node=document.createElement('button')
     node.className='walker idle '+(far?'far':'near')
     // Komaro's standing art spans 65 pixels, the others span 64.
     const ratio=stature(j)*(j===0?64/65:1)
     node.style.width=`${8.4*ratio}%`
-    node.innerHTML=`<canvas class="pose" width="96" height="96"></canvas><span class="tag"><i></i>${esc(tagName(id))}</span><span class="joke">${shortName(id)}: ${esc(line)}</span>`
+    node.innerHTML=`<canvas class="pose" width="96" height="96"></canvas><span class="tag"><i></i>${esc(tagName(id))}</span><span class="joke">${esc(name(id))}: ${esc(line)}</span>`
     node.title=title
     const ctx=node.firstChild.getContext('2d')
     ctx.drawImage(walk,j*56,0,56,72,20,20,56,72)
@@ -1765,8 +1890,7 @@ function startTrip(now,requested){
     trips.push({id,j,node,ctx,walk,sheet,start,end,far,row:floor()?3*j+row:row,partner,reply,ratio,at:now,duration:Math.hypot(end[0]-start[0],end[1]-start[1])*character(id)[3]+400,sample})
     draw()
 }
-function animate(){
-  const now=performance.now()
+function animate(now){
   const hadTrip=trips.length>0
   trips=trips.filter(t=>{
     const {id,j,node,start,end,far,row,duration,partner,reply}=t
@@ -1810,15 +1934,27 @@ function animate(){
 
 // No frame timer between scenes. Pause the scene clock, not just its draws,
 // so opening a dialog or switching tabs does not jump past the animation.
-let motionTimer,motionPausedAt=null
+let motionTimer,motionFrame,lastMotionFrame=-Infinity,motionPausedAt=null
 function scheduleMotion(){
   clearTimeout(motionTimer)
-  if(motionPausedAt!==null)return
+  cancelAnimationFrame(motionFrame)
+  if(motionPausedAt!==null||stillOffice()||document.hidden)return
   if(trips.length){
-    motionTimer=setTimeout(()=>{
-      animate()
+    const cap=Number(window.nsPrefs?.fps??20)
+    const interval=Number.isFinite(cap)&&cap>=0?(cap===0?0:1000/cap):50
+    const frame=now=>{
+      if(now-lastMotionFrame+.5<interval){
+        motionFrame=requestAnimationFrame(frame)
+        return
+      }
+      lastMotionFrame=now
+      animate(now)
       scheduleMotion()
-    },50)
+    }
+    const wait=interval-(performance.now()-lastMotionFrame)-17
+    // Don't wake on every RAF tick for a low cap; align the actual paint to RAF.
+    if(wait>0)motionTimer=setTimeout(()=>{motionFrame=requestAnimationFrame(frame)},wait)
+    else motionFrame=requestAnimationFrame(frame)
   }else if(breaks&&seatNodes.some((_,j)=>agent(6*floor()+j).status==='idle')){
     motionTimer=setTimeout(()=>{
       const now=performance.now()
@@ -1830,13 +1966,14 @@ function scheduleMotion(){
 }
 function updateMotion(){
   const now=performance.now()
-  const paused=document.hidden||!!document.querySelector('dialog[open]')
+  const paused=document.hidden||stillOffice()||!!document.querySelector('dialog[open]')
   document.documentElement.classList.toggle('room-motion-paused',paused)
   if(paused){
     if(motionPausedAt===null)motionPausedAt=now
   }else if(motionPausedAt!==null){
     for(const trip of trips)trip.at+=now-Math.max(motionPausedAt,trip.at)
     motionPausedAt=null
+    lastMotionFrame=-Infinity
   }
   scheduleMotion()
 }
@@ -1847,41 +1984,80 @@ for(const dialog of document.querySelectorAll('dialog')){
 showBreaks()
 updateMotion()
 
-let previous='',syncFails=0,syncTimer,syncing=false
+let previous='',syncFails=0,syncTimer,syncing=false,statusRequest
+let backgroundViews=new AbortController()
+let slowOffice=!!window.nsPrefs?.slow
 function scheduleSync(immediate=false){
   clearTimeout(syncTimer)
-  if(syncing)return
-  syncTimer=setTimeout(sync,immediate?0:document.hidden?10000:1100)
+  if(syncing||document.hidden)return
+  syncTimer=setTimeout(sync,immediate?0:slowOffice?5000:1100)
 }
 async function sync(){
+  if(document.hidden||syncing)return
   syncing=true
+  const request=new AbortController()
+  const views=backgroundViews.signal
+  statusRequest=request
   try{
-    const res=await fetch('/api/status',{signal:AbortSignal.timeout(4000)})
+    const res=await fetch('/api/status',{signal:AbortSignal.any([request.signal,AbortSignal.timeout(4000)])})
     if(!res.ok)throw Error()
     const text=await res.text()
+    if(request.signal.aborted)return
     syncFails=0
     if(text!==previous||!online){
       const old=data
-      if(!online)preloadRecess()
+      if(!online&&!stillOffice())preloadRecess()
       data=JSON.parse(text);previous=text;online=true;draw()
-      const rev=`${data.board_count||0}:${data.board_rev||0}`
-      if($('board-dialog').open&&rev!==lastBoardCount){lastBoardCount=rev;loadBoard(true)}
-      if(!$('chat-drawer').hidden&&(data.chat_rev||0)!==lastChatRev){lastChatRev=data.chat_rev||0;loadChat()}
       if(!sample)checkStatusAlerts(old)
       if(typeof announce==='function')announce(old)
+    }else if($('agent-dialog').open){
+      renderDetails()
     }
+    const rev=JSON.stringify([data.project,data.board_count,data.board_rev])
+    if($('board-dialog').open&&rev!==lastBoardCount){lastBoardCount=rev;loadBoard(true,views)}
+    if(!$('chat-drawer').hidden&&(data.chat_rev||0)!==lastChatRev){lastChatRev=data.chat_rev||0;loadChat(views)}
   }catch{
-    syncFails++
-    if(online&&syncFails>=3){online=false;draw()}
+    if(!request.signal.aborted){
+      syncFails++
+      if(online&&syncFails>=3){online=false;draw()}
+    }
   }finally{
+    statusRequest=null
     syncing=false
-    scheduleSync()
+    scheduleSync(request.signal.aborted)
   }
 }
 document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){
+    statusRequest?.abort()
+    backgroundViews.abort()
+    lastBoardCount=lastChatRev=-1
+  }else backgroundViews=new AbortController()
   updateMotion()
   scheduleSync(!document.hidden)
 })
+function refreshOfficeMotion(){
+  if(stillOffice()){
+    trips.forEach(stopTrip);trips=[]
+    speech.remove()
+  }else preloadRecess()
+  updateMotion()
+  draw()
+}
+reduced.addEventListener('change',refreshOfficeMotion)
+window.addEventListener('ns-prefs-change',()=>{
+  refreshOfficeMotion()
+  const slow=!!window.nsPrefs?.slow
+  if(slow!==slowOffice){
+    slowOffice=slow
+    scheduleSync()
+  }
+})
+document.addEventListener('DOMContentLoaded',()=>{
+  slowOffice=!!window.nsPrefs?.slow
+  refreshOfficeMotion()
+  scheduleSync()
+},{once:true})
 async function resizeRoom(mode){
   playSfx('pop')
   try{

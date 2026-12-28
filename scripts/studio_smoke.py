@@ -59,6 +59,62 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             assert expected in memory and other not in memory,memory
         assert len(get('room/overview')['sessions'])==2
         page.wait_for_function("data.project?.endsWith('Artwork')")
+        post('harness/opencode',cwd=str(b),session='coding',status='idle',telemetry=True,
+             runtime={'agent':'nightshift-dev','model':'openai/gpt-6.2-sol','variant':'default','input':20,'output':10,'run':'m1'},
+             delivery={'pending':0,'rejected':1,'retried':2,'dropped':0})
+        page.click('#room-menu')
+        page.locator('#station-body [data-ns-section=briefing]').click()
+        tools=page.locator('.ns-dialog')
+        tools.get_by_text('While you were away').wait_for()
+        assert 'Design a chart' in tools.inner_text()
+        assert 'Review sources' not in tools.inner_text()
+        tools.get_by_label('Reminder time').fill('07:30')
+        tools.get_by_role('button',name='Save reminder').click()
+        tools.get_by_text('Daily reminder saved.').wait_for()
+        assert get('room/overview')['prefs']['morning']=='07:30'
+        tools.get_by_role('button',name='Turn off reminder').click()
+        tools.get_by_text('Daily reminder turned off.').wait_for()
+        tools.get_by_role('button',name='Insights').click()
+        tools.get_by_text('30 tokens',exact=False).wait_for()
+        assert tools.locator('.ns-columns li').count()==7
+        assert tools.locator('.ns-token-chart .ns-meter span').count()==2
+        page.wait_for_function("nsRuntime('dev')?.model==='openai/gpt-6.2-sol' && nsHealth()?.retried===2")
+        assert page.evaluate("""()=>{
+          const fixture = data.roster[1], before={...fixture}
+          try {
+            fixture.id='dev'; fixture.model='openai/gpt-6.2-sol#default'
+            choose(1,true)
+            const yes=!!document.querySelector('#details .model-match')
+            fixture.model='openai/gpt-6-luna';renderDetails()
+            return yes&&!document.querySelector('#details .model-match')
+          } finally {
+            Object.assign(fixture,before);document.getElementById('agent-dialog').close()
+          }
+        }""")
+        tools.get_by_placeholder('New milestone').fill('Review palette')
+        tools.get_by_role('button',name='Add',exact=True).click()
+        tools.get_by_label('Review palette').check()
+        tools.get_by_text('1 / 1 completed').wait_for()
+        tools.get_by_role('button',name='Data',exact=True).click()
+        tools.get_by_text('Local data footprint').wait_for()
+        tools.get_by_text('Activity journals',exact=True).wait_for()
+        assert tools.locator('.ns-meter').count()==3
+        with page.expect_download() as exported:
+            tools.get_by_role('button',name='Download backup').click()
+        backup=json.loads(exported.value.path().read_text(encoding='utf8'))
+        assert backup['cwd']==str(b) and 'Design a chart' in backup['files']['progress.md']
+        tools.get_by_role('button',name='Close').click()
+        page.click('#room-menu')
+        page.locator('.station-grid button').filter(has_text='Low-resource mode').click()
+        page.get_by_label('Animation FPS').first.fill('15')
+        page.get_by_label('Animation FPS').first.press('Enter')
+        page.get_by_label('Text-only monitoring dashboard').check()
+        page.keyboard.press('Escape')
+        page.locator('#ns-monitor').wait_for()
+        page.wait_for_function('nsPrefs.text && nsPrefs.fps===15')
+        page.get_by_role('button',name='Low-resource settings').click()
+        page.get_by_label('Text-only monitoring dashboard').uncheck()
+        page.keyboard.press('Escape')
         screenshot('studio')
         page.click('#room-qa')
         page.get_by_text('Chart labels',exact=True).wait_for()
@@ -127,10 +183,13 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.click('[data-tab=preview]')
         page.get_by_placeholder('http://localhost:3000').wait_for()
         page.click('#station-close')
-        for name in ['sessions','files','usage','memory','recap']:
+        for name in ['sessions','files','usage','memory']:
             page.click('#room-'+name)
             page.locator('#station-body .station-row').first.wait_for()
             page.click('#station-close')
+        page.click('#room-recap')
+        tools.get_by_text('While you were away').wait_for()
+        tools.get_by_role('button',name='Close').click()
         page.click('#room-memory')
         page.locator('#station textarea').fill('My pinned note')
         button('Save')
@@ -143,6 +202,16 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         step=post('board',kind='step',agent='verify',status='blocked',body='Review the labels',actions=['reply'],**scope)['post']
         scope['post']=step['id']
         page.click('#hud-board')
+        folder=page.locator('.board-folder').filter(has_text='Artwork').first
+        folder.wait_for()
+        assert folder.locator('.folder-order').count()>=3
+        folder.locator('summary').click()
+        assert not folder.locator('.folder-order').first.is_visible()
+        folder.locator('summary').click()
+        folder.locator('.folder-order').filter(has_text='Check the new export').click()
+        assert page.locator('.order-head').count()==1
+        assert 'Review the labels' in page.locator('#board-feed').inner_text()
+        page.get_by_role('button',name=re.compile('All threads')).first.click()
         page.select_option('#board-state','blocked')
         assert page.locator('.order-head').count()==1
         assert 'Check the new export' in page.locator('.order-title').inner_text()
@@ -166,13 +235,15 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.wait_for_function("sheets.get('midnight-antics.png')?.naturalWidth && sheets.get('midnight-walk.png')?.naturalWidth")
         for j,member in enumerate(['Bocchi','Ryo','Kita','Nijika','Aoba','Mei']):
             actor=page.locator(f'.quiet[data-member="{j}"]')
-            assert member in actor.get_attribute('title')
+            role=page.evaluate('i => desk(i).name',j+6)
+            assert actor.get_attribute('title').startswith(role+' · ')
             actor.click()
+            assert page.locator('#details h3').inner_text()==role
             assert member in page.locator('#details .bio').inner_text()
             assert page.locator('#details .portrait').get_attribute('src')==f'avatar{j+6}.png'
             page.click('#scene')
             page.wait_for_selector('.walker.play')
-            assert member in page.locator('.walker.play .joke').inner_text()
+            assert role in page.locator('.walker.play .joke').inner_text()
             assert page.locator('.walker.play canvas').evaluate("""c=>{
                 const pixels=c.getContext('2d').getImageData(0,0,96,96).data
                 return pixels.filter((v,i)=>i%4===3&&v).length>500

@@ -5,7 +5,7 @@ const rooms={
   sessions:['Session screen','All projects, signals and waiting agents',330,183,66,49],
   memory:['Project notebook','Resume, decisions and handoff',173,151,31,23],
   qa:['QA bench','Test evidence and practice controls',269,178,32,23],
-  recap:['Mail tray','While you were away and standup',311,86,45,31],
+  recap:['Briefing','Since your last visit',311,86,45,31],
   files:['Gallery','Images, edits, Git and local preview',380,66,45,47],
   usage:['Wall clock','Observed time and turns',108,95,21,24],
   queue:['Task queue','Plan the next assignment'],
@@ -13,9 +13,18 @@ const rooms={
   research:['Research notes','Sources, experiments and chapters'],
   board:['Blackboard','Orders, requests and work history'],
   library:['Library','Browse project Markdown'],
+  performance:['Low-resource mode','Animation limits, polling and text monitoring'],
   practice:['Try the room','Rehearse with sample data']
 }
 let room={prefs:{},events:[],sessions:[]},posts=[],requests=[],page='',seq=0,deskID='',practiceState
+const resourceKey='nightshiftResourcePrefs'
+const defaults={fps:0,static:false,slow:false,text:false}
+let saved
+try{saved=JSON.parse(localStorage.getItem(resourceKey))}catch{/* Storage is optional. */}
+const resourcePrefs=window.nsPrefs={
+  fps:Number.isInteger(saved?.fps)&&saved.fps>=0&&saved.fps<=120?saved.fps:defaults.fps,
+  static:saved?.static===true,slow:saved?.slow===true,text:saved?.text===true
+}
 const fmt=t=>new Date(t).toLocaleString()
 const age=t=>`${Math.max(0,Math.floor((Date.now()-t)/60000))}m ago`
 const duration=ms=>ms<1000?`${ms} ms`:ms<60000?`${Math.round(ms/1000)}s`:`${Math.floor(ms/3600000)}h ${Math.floor(ms/60000)%60}m`
@@ -68,11 +77,99 @@ function select(parent,label,options,fn){
   s.onchange=()=>fn(s.value)
   return s
 }
+const dashboardSections={briefing:'Briefing',insights:'Insights',data:'Data'}
+function openDashboard(key){
+  if(sample||typeof window.nsOpen!=='function')return
+  if(panel.open)panel.close()
+  return window.nsOpen(key)
+}
+function dashboardButtons(parent,fromStation=false){
+  for(const [key,label] of Object.entries(dashboardSections)){
+    const action=button(parent,label,()=>openDashboard(key))
+    action.dataset.nsSection=key
+    if(fromStation)action.classList.add('station-dashboard-link')
+    action.setAttribute('aria-haspopup','dialog')
+    action.disabled=typeof window.nsOpen!=='function'
+  }
+}
+function healthSummary(){
+  let counts
+  try{counts=window.nsHealth?.()}catch{/* A connector may not yet be ready. */}
+  if(!counts)return 'Connection health: delivery metrics unavailable.'
+  return 'Connection health: '+['pending','rejected','retried','dropped']
+    .map(key=>`${Number.isFinite(counts[key])?counts[key]:'—'} ${key}`).join(' · ')+
+    (counts.time?` · Last report ${new Date(counts.time).toLocaleString()}`:'')
+}
+function updateDashboardLinks(){
+  const enabled=typeof window.nsOpen==='function'
+  for(const link of document.querySelectorAll('button[data-ns-section]'))link.disabled=!enabled
+  const text=healthSummary()
+  for(const line of document.querySelectorAll('.ns-health')){
+    if(line.textContent!==text)line.textContent=text
+  }
+}
+function applyResourcePrefs(){
+  document.body.classList.toggle('ns-text',resourcePrefs.text)
+  document.body.classList.toggle('ns-static',resourcePrefs.static)
+  monitor.hidden=!resourcePrefs.text
+  if(resourcePrefs.text)renderMonitor()
+}
+function updateResourcePref(key,value){
+  if(resourcePrefs[key]===value)return
+  resourcePrefs[key]=value
+  try{localStorage.setItem(resourceKey,JSON.stringify(resourcePrefs))}
+  catch{message.textContent='Applied for this tab. Browser storage is unavailable.'}
+  applyResourcePrefs()
+  window.dispatchEvent(new Event('ns-prefs-change'))
+  if(key==='slow')scheduleRefresh()
+}
+function performanceSettings(){
+  hint('Background polling and room effects pause while this tab is hidden.')
+  const limits=row(),label=element('label',limits,'Animation FPS (0 = unlimited) ')
+  const fps=input(label,'Animation FPS',resourcePrefs.fps,'number')
+  fps.min=0;fps.max=120;fps.step=1;fps.required=true
+  const saveFPS=()=>{if(fps.reportValidity())updateResourcePref('fps',fps.valueAsNumber)}
+  fps.onchange=saveFPS
+  fps.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();saveFPS()}}
+  for(const [key,labelText] of Object.entries({
+    static:'Static characters',slow:'Reduce polling frequency',text:'Text-only monitoring dashboard'
+  })){
+    const label=element('label',row())
+    const check=element('input',label)
+    check.type='checkbox';check.checked=resourcePrefs[key]
+    label.append(' '+labelText)
+    check.onchange=()=>{
+      updateResourcePref(key,check.checked)
+      if(key==='text'&&check.checked)refreshSoon()
+    }
+  }
+}
 async function api(route,payload){
   const r=await fetch('/api/room/'+route,payload?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({project:room.project,...payload})}:{})
   const j=await r.json().catch(()=>null)
   if(!r.ok)throw Error(j?.error||'Project changed or unavailable. Reopen this panel.')
   return j
+}
+let overviewRequest,latestOverview,overviewState='Waiting for room data…'
+function loadOverview(){
+  if(!overviewRequest)overviewRequest=api('overview').then(info=>{
+    if(!info||!Array.isArray(info.sessions)||!Array.isArray(info.events)||!info.prefs)
+      throw Error('Room overview is unavailable.')
+    if(!data.project||data.project===info.project){
+      latestOverview=info
+      overviewState='Room overview updated.'
+      try{window.nsUpdate?.(info)}catch{/* Optional dashboard must not break room refresh. */}
+    }
+    return info
+  }).catch(err=>{
+    overviewState=latestOverview?'Room refresh failed. Showing the last snapshot.':'Room overview unavailable.'
+    throw err
+  }).finally(()=>{
+    overviewRequest=null
+    updateDashboardLinks()
+    if(resourcePrefs.text)renderMonitor()
+  })
+  return overviewRequest
 }
 async function prefs(values){
   await api('preferences',{values})
@@ -97,11 +194,8 @@ async function jump(target){
   panel.close()
   if(!$('board-dialog').open)await openBoard()
   else await loadBoard(true)
-  selectedThread=target.thread||'General'
-  resetBoardFilters()
   const id=target.order||target.order_id
-  if(id)openOrders.set(JSON.stringify([selectedThread,id]),true)
-  renderThreads();renderBoard()
+  window.nsSelectBoardOrder(id,target.thread||'General')
   const node=id?[...document.querySelectorAll('.order-card')].find(el=>el.dataset.order===id)
     :document.querySelector(`#board-feed [data-post="${Number(target.id)}"]`)
   node?.scrollIntoView({block:'center'});node?.querySelector('button')?.focus({preventScroll:true})
@@ -113,6 +207,8 @@ function actions(parent,p){
 }
 async function open(key){
   if(sample)return
+  // The room's original tray hotspot still opens the same destination as Briefing.
+  if(key==='recap'||key==='briefing')return openDashboard('briefing')
   if(key==='practice')return practice()
   if(key==='board'||key==='library'){
     panel.close()
@@ -126,30 +222,43 @@ async function open(key){
   $('station-home').hidden=key==='menu'
   if(!panel.open)panel.showModal()
   if(key==='menu'){
+    const shortcuts=row()
+    shortcuts.setAttribute('aria-label','Dashboards')
+    dashboardButtons(shortcuts,true)
+    element('p',body,healthSummary(),'ns-health')
     const grid=element('div',body,'','station-grid')
     for(const [id,[label,desc]] of Object.entries(rooms)){
+      if(id==='recap')continue
       const b=button(grid,label,()=>open(id))
       element('small',b,desc)
     }
     return
   }
+  if(key==='performance')return performanceSettings()
   hint('Opening…')
   try{
-    const [info,board]=await Promise.all([api('overview'),fetch('/api/board').then(r=>r.json())])
+    const [info,board]=await Promise.all([loadOverview(),fetch('/api/board').then(r=>r.json())])
     if(ticket!==seq||!panel.open)return
+    if(data.project&&info.project!==data.project)throw Error('Project changed. Refresh this panel for the latest overview.')
     room=info;posts=board.posts;requests=board.requests||[]
     showQASignal(info)
     body.replaceChildren()
     const tools=row()
     element('small',tools,room.project==='global'?'Global club':projectName(room.project))
     button(tools,'Refresh',()=>open(key))
-    await ({sessions,memory:notebook,qa,recap,files,usage,queue,alerts,research:()=>notebook('research'),desk:deskView,reply})[key]()
-  }catch(err){body.textContent=err.message}
+    await ({sessions,memory:notebook,qa,files,usage,queue,alerts,research:()=>notebook('research'),desk:deskView,reply})[key]()
+  }catch(err){if(ticket===seq&&panel.open)body.textContent=err.message}
+  finally{if(ticket===seq&&panel.open&&key==='qa')scheduleRefresh()}
 }
 for(const [id,[label,,left,top,w,h]] of Object.entries(rooms)){
   if(!w)continue
   const b=button($('world'),'',()=>open(id),'hotspot station-object')
   b.id='room-'+id;b.setAttribute('aria-label',label)
+  if(id==='recap'){
+    b.dataset.nsSection='briefing'
+    b.setAttribute('aria-haspopup','dialog')
+    b.disabled=typeof window.nsOpen!=='function'
+  }
   b.style.cssText=`left:${(left-28)/5.2}%;top:${(top-5)/3.26}%;width:${w/5.2}%;height:${h/3.26}%`
   element('span',b,label,'obj-tag')
 }
@@ -158,6 +267,56 @@ for(const id of ['qa','files','sessions'])$('quick-'+id).onclick=()=>open(id)
 $('station-home').onclick=()=>open('menu')
 $('station-close').onclick=()=>panel.close()
 panel.onclose=()=>{seq++;page=''}
+const monitor=element('section',$('viewport').parentElement,undefined,'ns-monitor')
+monitor.id='ns-monitor'
+monitor.hidden=true
+monitor.setAttribute('aria-labelledby','ns-monitor-title')
+element('h1',monitor,'Nightshift monitoring').id='ns-monitor-title'
+const monitorTools=row(monitor)
+dashboardButtons(monitorTools)
+button(monitorTools,'Low-resource settings',()=>open('performance'))
+button(monitorTools,'Refresh status',refreshSoon)
+const monitorConnection=element('p',monitor)
+element('p',monitor,healthSummary(),'ns-health')
+const monitorStatus=element('p',monitor)
+monitorStatus.setAttribute('role','status')
+element('h2',monitor,'Session status')
+const monitorTotals=element('p',monitor)
+const monitorList=element('ul',monitor)
+const monitorMore=element('p',monitor)
+let monitorSignature=''
+function renderMonitor(){
+  showMonitorConnection()
+  const state=document.hidden?'Updates paused while this tab is hidden.':overviewState
+  if(monitorStatus.textContent!==state)monitorStatus.textContent=state
+  const info=latestOverview
+  const sessions=info?.sessions||[]
+  const counts=new Map()
+  const recent=sessions.map(s=>{
+    const state=status(s)
+    counts.set(state,(counts.get(state)||0)+1)
+    return {s,state}
+  }).sort((a,b)=>b.s.time-a.s.time).slice(0,25).map(({s,state})=>
+    [state,projectName(s.project),s.harness,s.session,s.message].filter(Boolean).join(' · '))
+  const totals=counts.size?[...counts].sort(([a],[b])=>String(a).localeCompare(String(b)))
+    .map(([state,count])=>`${count} ${state}`).join(' · '):info?'No reported sessions.':'Waiting for session status…'
+  const more=sessions.length>recent.length?`Showing ${recent.length} of ${sessions.length} sessions. Open Sessions for the full list.`:''
+  const signature=JSON.stringify([totals,recent,more])
+  if(signature===monitorSignature)return
+  monitorSignature=signature
+  monitorTotals.textContent=totals
+  monitorList.replaceChildren()
+  for(const line of recent)element('li',monitorList,line)
+  monitorMore.textContent=more
+}
+function showMonitorConnection(){
+  const text=`Connections: ${$('signal').textContent||'Waiting for connection status…'}`
+  if(monitorConnection.textContent!==text)monitorConnection.textContent=text
+}
+new MutationObserver(()=>{
+  if(resourcePrefs.text)showMonitorConnection()
+}).observe($('signal'),{childList:true,characterData:true,subtree:true})
+applyResourcePrefs()
 button(row($('guide-dialog').querySelector('article')),'Try the room',()=>{$('guide-dialog').close();practice()})
 button(row($('voice-test').parentElement.parentElement),'Open QA bench',()=>{$('settings').close();open('qa')})
 window.roomDesk=id=>{
@@ -302,7 +461,7 @@ const qaStatusTree=(item,state)=>item.status===state||(item.cases||item.assertio
 const qaRegression=(latest,history)=>latest.item.status==='failed'&&
   history.find(({item})=>item.status==='passed'||item.status==='failed')?.item.status==='passed'
 const qaOnly=(raw)=>({
-  ...qaResult(raw,'Check'),suite:qaLabel(raw.suite),run:qaLabel(raw.run),
+  ...qaResult(raw,'Check'),suite:qaLabel(raw.suite),target:qaLabel(raw.target),run:qaLabel(raw.run),
   thread:qaLabel(raw.thread),order:qaLabel(raw.order),time:raw.time,
   command:qaText(raw.command),
   cases:qaChildren(raw,'cases').map((item,i)=>({
@@ -313,7 +472,7 @@ const qaOnly=(raw)=>({
 function qaIndex(events){
   const checks=new Map(),cases=new Map()
   function add(index,entry){
-    const key=qaIdentity(entry.check.suite,entry.item.name)
+    const key=qaIdentity(entry.check.target||entry.check.suite,entry.item.name)
     if(!index.has(key))index.set(key,new Map())
     const runs=index.get(key)
     if(!runs.has(entry.runKey))runs.set(entry.runKey,[])
@@ -456,7 +615,7 @@ function qa(){
     element('p',parent,'Regression · previous pass/fail result was a pass','qa-regression')
   }
   function caseHistory(entry,caseRunKey){
-    const attempts=index.cases.get(qaIdentity(entry.check.suite,entry.item.name))
+    const attempts=index.cases.get(qaIdentity(entry.check.target||entry.check.suite,entry.item.name))
     const history=[]
     let reached=false
     for(const [key,run] of attempts){
@@ -571,27 +730,57 @@ function thumbnails(parent,images){
     img.src='/api/media/'+encodeURIComponent(m)
   }
 }
-function recap(){
-  const until=Date.now(),since=room.prefs.ack||until-86400000
-  const recent=posts.filter(p=>p.time>since&&p.time<=until)
-  const done=recent.filter(p=>p.kind==='complete')
-  const blocked=posts.filter(p=>p.kind==='order'&&p.status==='blocked')
-  const images=[...new Set(recent.flatMap(p=>p.images))]
-  title('While you were away')
-  hint(`Since ${fmt(since)} · ${done.length} finished · ${blocked.length} blocked · ${new Set(recent.flatMap(editedFiles)).size} files · ${images.length} visuals`)
-  thumbnails(body,images)
-  for(const p of [...blocked,...done])actions(card(p.role,p.status,p.body),p)
-  const bar=row()
-  button(bar,'Mark as read',async()=>{await prefs({ack:until});await open('recap')})
-  const standup=['Completed',...done.map(p=>p.body),'Needs attention',...blocked.map(p=>p.body),'Next',...(room.prefs.tasks||[]).filter(t=>!t.done).map(t=>t.name)].join('\n')
-  button(bar,'Copy standup',()=>copy(standup))
-  button(bar,'Export report',()=>download('standup.md',standup))
-  const schedule=row()
-  const at=input(schedule,'Morning reminder',room.prefs.morning||'','time')
-  button(schedule,'Set daily reminder',async()=>{
-    await prefs({morning:at.value,offset:new Date().getTimezoneOffset()})
-    message.textContent=at.value?'Scheduled while Nightshift runs.':'Morning reminder disabled.'
-  })
+window.nsBriefSettings=(container,overview=latestOverview)=>{
+  const box=element('section',container,undefined,'ns-card ns-brief-settings')
+  element('h3',box,'Morning reminder')
+  element('p',box,'Nightshift can send a native notification each day at your local time while it’s running. Quiet hours, snooze and notification settings still apply.')
+  if(!overview?.project||!overview.prefs){
+    element('p',box,'Reminder settings are unavailable. Reopen Briefing to try again.')
+    return
+  }
+  const project=overview.project
+  let scheduled=overview.prefs.morning||''
+  const form=element('form',box,undefined,'ns-line ns-reminder-form')
+  const label=element('label',form)
+  element('span',label,'Reminder time')
+  const at=element('input',label)
+  at.type='time';at.value=scheduled;at.required=true
+  const save=element('button',form,'Save reminder')
+  save.type='submit'
+  const off=element('button',form,'Turn off reminder')
+  off.type='button';off.hidden=!scheduled
+  const feedback=element('p',box,scheduled?'Daily reminder is on.':'Daily reminder is off.','ns-reminder-feedback')
+  feedback.setAttribute('role','status')
+  async function commit(morning){
+    if(at.disabled)return
+    const focused=document.activeElement
+    at.disabled=save.disabled=off.disabled=true
+    feedback.dataset.state='saving'
+    feedback.textContent='Saving reminder…'
+    try{
+      if(data.project&&data.project!==project)throw Error('Project changed. Reopen Briefing and try again.')
+      const values={morning,offset:new Date().getTimezoneOffset()}
+      await api('preferences',{project,values})
+      Object.assign(overview.prefs,values)
+      if(room.project===project)Object.assign(room.prefs,values)
+      scheduled=morning
+      at.value=scheduled
+      feedback.dataset.state='saved'
+      feedback.textContent=scheduled?'Daily reminder saved.':'Daily reminder turned off.'
+    }catch(err){
+      feedback.dataset.state='error'
+      feedback.textContent=`Could not save the reminder. ${err.message}`
+    }finally{
+      at.disabled=save.disabled=off.disabled=false
+      off.hidden=!scheduled
+      if(box.isConnected&&[at,save,off].includes(focused)&&
+          [document.body,focused].includes(document.activeElement)){
+        (focused===off&&off.hidden?at:focused).focus()
+      }
+    }
+  }
+  form.onsubmit=e=>{e.preventDefault();if(at.value)void commit(at.value)}
+  off.onclick=()=>commit('')
 }
 function files(initial='images'){
   const images=new Map(),edits=new Map()
@@ -788,7 +977,11 @@ function alerts(){
   for(const e of room.events.filter(e=>e.alert).reverse().slice(0,20))actions(card(fmt(e.time),e.status,e.message),e)
 }
 window.roomAlerts=async value=>{
-  if(room.project!==data.project)room=await api('overview')
+  if(room.project!==data.project){
+    const info=await loadOverview()
+    if(data.project&&data.project!==info.project)throw Error('Project changed. Try again.')
+    room=info
+  }
   await prefs({alerts:value})
 }
 const bell=document.createElement('button')
@@ -835,7 +1028,7 @@ function practice(){
   sample=true;breaks=false;document.body.classList.add('practicing')
   for(const node of document.querySelectorAll('#viewport,.hud,#room-tools,#chat-drawer'))node.inert=true
   ui.hidden=false;ui.replaceChildren()
-  let index=0,timer
+  let index=0,timer,playing=false
   const top=row(ui)
   element('b',top,'PRACTICE · local only')
   const exit=button(top,'Exit',leave)
@@ -843,10 +1036,15 @@ function practice(){
   const controls=row(ui)
   const pick=select(controls,'Demo scene',scenesDemo.map(d=>d[0]),v=>show(scenesDemo.findIndex(d=>d[0]===v)))
   const play=button(controls,'Play',()=>{
-    if(timer)return pause()
-    play.textContent='Pause';timer=setInterval(()=>show(index+1),3200)
+    playing=!playing
+    syncPlayback()
   })
-  function pause(){clearInterval(timer);timer=null;play.textContent='Play'}
+  function syncPlayback(){
+    clearInterval(timer)
+    timer=playing&&!document.hidden?setInterval(()=>show(index+1),3200):null
+    play.textContent=playing?'Pause':'Play'
+  }
+  function pause(){playing=false;syncPlayback()}
   button(controls,'Next',()=>show(index+1))
   button(controls,'Reset',()=>{pause();show(0)})
   button(controls,'Chime',()=>playSfx('done'))
@@ -871,17 +1069,32 @@ function practice(){
   function escape(e){if(e.key==='Escape')leave()}
   function leave(){
     pause();document.removeEventListener('keydown',escape)
+    document.removeEventListener('visibilitychange',syncPlayback)
     sample=false;ui.hidden=true;document.body.classList.remove('practicing')
     for(const node of document.querySelectorAll('#viewport,.hud,#room-tools,#chat-drawer'))node.inert=false
     ;({chosen,scale,x,y,breaks}=practiceState)
     zoom(scale);draw();$('room-menu').focus()
   }
-  document.addEventListener('keydown',escape);show(0);exit.focus()
+  document.addEventListener('keydown',escape)
+  document.addEventListener('visibilitychange',syncPlayback)
+  show(0);exit.focus()
 }
+let refreshTimer,refreshing=false,pendingAlert
+function scheduleRefresh(immediate=false){
+  clearTimeout(refreshTimer);refreshTimer=null
+  if(document.hidden||refreshing)return
+  const delay=panel.open&&page==='qa'?(resourcePrefs.slow?12000:2000):(resourcePrefs.slow?30000:6000)
+  refreshTimer=setTimeout(refresh,immediate?0:delay)
+}
+function refreshSoon(){scheduleRefresh(true)}
 async function refresh(){
+  refreshTimer=null
+  if(document.hidden||refreshing)return
+  refreshing=true
   try{
     const revision=muteRevision
-    const info=await api('overview')
+    const info=await loadOverview()
+    if(data.project&&data.project!==info.project)return
     if(revision===muteRevision&&revision%2===0){
       showMute(info.muted)
       bell.disabled=false
@@ -901,14 +1114,26 @@ async function refresh(){
     if(!panel.open&&!sample){
       room=info
       if(!$('settings').open)alertsToggle.checked=info.prefs.alerts??(localStorage.nightshiftAlerts!=='off')
-      if(!document.querySelector('dialog[open]')){
-        const target=await api('alert')
-        if(target?.recap)await open('recap')
-        else if(target)await jump(target)
+      if(!document.hidden&&!document.querySelector('dialog[open]')){
+        // The endpoint consumes the alert; keep it until the room can act on it.
+        pendingAlert ||= await api('alert')
+        if(pendingAlert&&!document.hidden&&!sample&&!document.querySelector('dialog[open]')&&(!data.project||data.project===info.project)){
+          const target=pendingAlert
+          pendingAlert=null
+          if(target?.recap)await openDashboard('briefing')
+          else await jump(target)
+        }
       }
     }
   }catch{/* Offline: keep the last snapshot. */}
-  setTimeout(refresh,document.hidden?30000:panel.open&&page==='qa'?2000:6000)
+  finally{refreshing=false;scheduleRefresh()}
 }
-refresh()
+function syncVisibility(){
+  document.body.classList.toggle('ns-hidden',document.hidden)
+  if(resourcePrefs.text)renderMonitor()
+  scheduleRefresh(true)
+}
+document.addEventListener('visibilitychange',syncVisibility)
+syncVisibility()
+window.dispatchEvent(new Event('ns-prefs-change'))
 })()

@@ -25,3 +25,29 @@ jobs:
 
       - name: Cargo test
         run: cargo test
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Connector tests
+        run: node scripts/connector_test.mjs
+
+      - name: Durable delivery and runtime evidence
+        run: node scripts/connector_spool.mjs
+
+      - name: Insights and briefing
+        run: node scripts/insights_test.cjs
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Isolated reliability tests
+        run: python scripts/reliability.py
+
+      - name: Isolated runtime and board regressions
+        run: python scripts/nightshift_regression.py

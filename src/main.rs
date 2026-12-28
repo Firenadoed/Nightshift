@@ -18,11 +18,28 @@ mod workspace;
 mod journal;
 mod actions;
 mod storage;
+mod history;
 mod activity;
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
 const CONNECTOR: &str = include_str!("../connector/index.ts");
+const CONNECTOR_PROTOCOL: u64 = 1;
+
+fn installed_connector() -> &'static str {
+    match fs::File::open(plugin_path()) {
+        Ok(file) => {
+            let mut bytes = Vec::new();
+            match file.take(CONNECTOR.len() as u64 + 1).read_to_end(&mut bytes) {
+                Ok(_) if bytes == CONNECTOR.as_bytes() => "current",
+                Ok(_) => "outdated",
+                Err(_) => "unreadable",
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "missing",
+        Err(_) => "unreadable",
+    }
+}
 
 const DEFAULT_RESEARCH_MD: &str = r#"---
 name: nightshift
@@ -167,6 +184,7 @@ impl DeskSpec {
 
 #[derive(Clone)]
 struct BoardPost {
+    cwd: String,
     order_id: Option<String>,
     kind: String,
     session: String,
@@ -186,6 +204,7 @@ struct BoardPost {
 impl BoardPost {
     fn to_json(&self) -> Value {
         json!({
+            "cwd": self.cwd,
             "id": self.id,
             "time": self.time,
             "desk_index": self.desk_index,
@@ -471,6 +490,9 @@ impl AppState {
             _ => status,
         };
         let post = BoardPost {
+            cwd: self.board.iter().find(|p| kind != "order" && order_id.is_some()
+                && p.order_id == order_id && p.thread == thread && p.kind == "order")
+                .map(|p| p.cwd.clone()).unwrap_or_else(workspace::folder),
             kind: kind.into(),
             order_id,
             session: if orders::valid_key(session) { session.into() } else { String::new() },
@@ -663,6 +685,7 @@ impl AppState {
         let oc_cmd = opencode_command_path();
         let api_active = self.api_last_seen > 0 && now().saturating_sub(self.api_last_seen) < 300_000;
         let active_proj = active_project_path().map(|p| p.to_string_lossy().to_string());
+        let installed = installed_connector();
         json!({
             "club_mode": self.club_mode,
             "project": active_proj.unwrap_or_else(|| "global".to_string()),
@@ -680,7 +703,10 @@ impl AppState {
                 "folders": self.folders,
                 "opted_in": self.opted_in,
                 "sessions": self.connected_sessions.iter().map(|(id, thr)| json!({"id": id, "thread": thr})).collect::<Vec<_>>(),
-                "plugin": plugin_path().is_file(),
+                "plugin": installed != "missing",
+                "plugin_status": installed,
+                "plugin_expected_protocol": CONNECTOR_PROTOCOL,
+                "plugin_last_protocol": self.activity.connector_protocol,
                 "opencode_active": self.opencode_active,
                 "storage_error": self.storage_error,
                 "last_receipt": self.activity.received,
@@ -1356,8 +1382,9 @@ fn render_post_md(post: &BoardPost) -> String {
         post.agent,
         post.status,
         post.thread,
-        format_args!("{pin_tag};kind={};order_id={};session={}", post.kind,
-            post.order_id.as_deref().unwrap_or(""), post.session),
+        format_args!("{pin_tag};kind={};order_id={};session={};cwd={}", post.kind,
+            post.order_id.as_deref().unwrap_or(""), post.session,
+            post.cwd.replace('%', "%25").replace(';', "%3B").replace('>', "%3E")),
         post.role,
         post.agent,
         desk_num,
@@ -1396,7 +1423,7 @@ fn ensure_progress_md() {
     }
 }
 
-type PostMeta = (u64, usize, String, String, String, bool, Option<String>, String, String);
+type PostMeta = (u64, usize, String, String, String, bool, Option<String>, String, String, String);
 
 fn load_progress_board() -> Vec<BoardPost> {
     ensure_progress_md();
@@ -1423,10 +1450,11 @@ fn parse_progress_board(md: &str) -> Vec<BoardPost> {
                  details: &mut Vec<String>,
                  images: &mut Vec<String>,
                  sec: &mut u8| {
-        if let Some((time, desk_index, agent, status, thread, pinned, order_id, kind, session)) = meta.take() {
+        if let Some((time, desk_index, agent, status, thread, pinned, order_id, kind, session, cwd)) = meta.take() {
             let text = body.join("\n").trim().to_string();
             if !text.is_empty() {
                 posts.push(BoardPost {
+                    cwd,
                     id: *id,
                     order_id,
                     kind,
@@ -1487,6 +1515,7 @@ fn parse_progress_board(md: &str) -> Vec<BoardPost> {
             let mut order_id = None;
             let mut kind = "note".to_string();
             let mut session = String::new();
+            let mut cwd = String::new();
             for part in rest.trim().split(';') {
                 if let Some((k, v)) = part.split_once('=') {
                     match k.trim() {
@@ -1498,12 +1527,13 @@ fn parse_progress_board(md: &str) -> Vec<BoardPost> {
                         "order_id" if orders::valid_key(v) => order_id = Some(v.into()),
                         "kind" => kind = v.into(),
                         "session" if orders::valid_key(v) => session = v.into(),
+                        "cwd" => cwd = v.replace("%3E", ">").replace("%3B", ";").replace("%25", "%"),
                         "pinned" => pinned = v.trim() == "1" || v.trim() == "true",
                         _ => {}
                     }
                 }
             }
-            cur_meta = Some((time, desk, agent, status, thread, pinned, order_id, kind, session));
+            cur_meta = Some((time, desk, agent, status, thread, pinned, order_id, kind, session, cwd));
             continue;
         }
         if cur_meta.is_some() && cur_role.is_empty() && let Some(h) = trimmed.strip_prefix("### ") {
@@ -2769,9 +2799,14 @@ fn respond(mut r: Request, state: &State, port: u16) {
     }
 
     let path = r.url().split('?').next().unwrap_or("/");
-    let switching = matches!(path, "/api/projects/add" | "/api/projects/select" | "/api/projects/remove");
+    let switching = matches!(path, "/api/projects/add" | "/api/projects/select" | "/api/projects/remove")
+        || path.starts_with("/api/history/");
     let _writer = switching.then(|| workspace::SWITCH.write().unwrap());
     let _reader = (!switching && path != "/api/projects/browse").then(|| workspace::SWITCH.read().unwrap());
+    if path.starts_with("/api/history/") {
+        history::respond(r, state);
+        return;
+    }
     if path=="/api/room/action" && r.method()==&Method::Post {
         let Ok(input)=read_json_body(&mut r,8192) else {let _=r.respond(Response::empty(400));return;};
         let Some((_scope,routed))=workspace::route(state,&input,"Board") else {let _=r.respond(Response::empty(409));return;};
@@ -2952,12 +2987,19 @@ fn respond(mut r: Request, state: &State, port: u16) {
             s.activity.ignored+=1;
             respond_json(r,403,json!({"ignored":true,"reason":"Session not connected"})); return;
         }
+        s.activity.connector_protocol = Some(data["connectorVersion"].as_u64().unwrap_or(0));
         if let Some(models)=data["models"].as_array(){
             s.activity.models=models.iter().filter_map(Value::as_str)
                 .filter(|id|id.contains('/') && id.len()<=160 && !id.contains(['\n','|','\r']))
                 .take(1000).map(str::to_owned).collect();
         }
         if s.activity.duplicate("oc",&data) {activity::ack(r);return;}
+        if data["telemetry"] == true {
+            journal::telemetry(session, &data);
+            s.activity.acknowledge("oc", &data);
+            activity::ack(r);
+            return;
+        }
         let owner=format!("oc:{session}");
         s.opencode_active=true;
         let mut logged_turn = None;
@@ -2978,7 +3020,10 @@ fn respond(mut r: Request, state: &State, port: u16) {
             };
             let tool = data["tool"].as_str().unwrap_or("").trim();
             let tl = tool.to_ascii_lowercase();
-            let target_id = if (tl.contains("libresprite")
+            let target_id = if let Some(desk) = data["runtime"]["agent"].as_str()
+                .and_then(|a| a.strip_prefix("nightshift-")).filter(|id| s.office.contains_key(*id)) {
+                desk.to_owned()
+            } else if (tl.contains("libresprite")
                 || tl.contains("sprite")
                 || tl.contains("image")
                 || tl.contains("canvas")
@@ -3285,7 +3330,9 @@ fn respond(mut r: Request, state: &State, port: u16) {
         if kind == "order" && let Some(id) = order
             && let Some(root) = s.board.iter_mut().find(|p| p.thread == thread && p.kind == "order"
                 && p.order_id.as_deref() == Some(id)) {
-            if orders::open_status(&root.status) && root.body != body {
+            let folder=workspace::folder();
+            if orders::open_status(&root.status) && (root.body != body || (folder!="global" && root.cwd!=folder)) {
+                if folder!="global" {root.cwd=folder;}
                 root.body = body.chars().take(2000).collect();
                 let post = root.to_json();
                 s.board_rev += 1;

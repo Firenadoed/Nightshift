@@ -10,6 +10,7 @@ pub struct Activity {
     pub received: u64,
     pub finished: HashSet<(String, String)>,
     pub models: Vec<String>,
+    pub connector_protocol: Option<u64>,
 }
 
 impl Activity {

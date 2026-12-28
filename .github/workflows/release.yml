@@ -35,6 +35,10 @@ jobs:
           if ($LASTEXITCODE) { throw "Rust tests failed" }
           node scripts/connector_test.mjs
           if ($LASTEXITCODE) { throw "Connector tests failed" }
+          node scripts/connector_spool.mjs
+          if ($LASTEXITCODE) { throw "Connector recovery tests failed" }
+          node scripts/insights_test.cjs
+          if ($LASTEXITCODE) { throw "Insights tests failed" }
           python -m pip install playwright
 
       - name: Build and package
@@ -56,7 +60,7 @@ jobs:
           if ($LASTEXITCODE) { throw "Package identity check failed" }
           Expand-Archive $zip.FullName "$env:RUNNER_TEMP/portable"
           $env:NIGHTSHIFT_BIN = "$env:RUNNER_TEMP/portable/Nightshift.exe"
-          foreach ($test in 'reliability','smoke','studio_smoke') {
+          foreach ($test in 'reliability','smoke','studio_smoke','nightshift_regression') {
             python "scripts/$test.py"
             if ($LASTEXITCODE) { throw "$test failed" }
           }

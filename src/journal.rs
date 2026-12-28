@@ -132,6 +132,12 @@ struct Tail {
 }
 static TAILS: std::sync::LazyLock<Mutex<HashMap<PathBuf, Tail>>> =
     std::sync::LazyLock::new(Default::default);
+
+pub fn history_access<T>(op: impl FnOnce() -> T) -> T {
+    let _guard = IO.lock().unwrap();
+    TAILS.lock().unwrap().remove(&active_data_dir());
+    op()
+}
 fn key(row: &Value) -> String {
     format!(
         "{}|{}|{}|{}",
@@ -413,7 +419,7 @@ pub fn posted(board: &[BoardPost], post: &BoardPost) {
         .collect();
     record(
         json!({"type":"post","kind":post.kind,"session":root.map(|p| &p.session),
-        "thread":post.thread,"order":post.order_id,"agent":post.agent,"role":post.role,
+        "thread":post.thread,"order":post.order_id,"agent":post.agent,"role":post.role,"cwd":post.cwd,
         "title":root.map(|p|safe_line(&p.body)),"message":safe_line(&post.body),
         "files":files,"images":post.images,"status":post.status,
         "notify":post.kind=="complete" || post.status=="blocked"}),
@@ -426,6 +432,66 @@ pub fn posted(board: &[BoardPost], post: &BoardPost) {
         {
             storage::failed("memory.md", e);
         }
+    }
+}
+
+fn observations(mut row: Value, data: &Value) -> Value {
+    let rt = &data["runtime"];
+    if let (Some(agent), Some(model)) = (rt["agent"].as_str(), rt["model"].as_str())
+        && orders::valid_key(agent) && model.contains('/') && model.len() <= 200
+        && !model.contains(['\n','\r','@','?']) && evidence(&rt["model"]) == model
+    {
+        let mut observed = json!({"agent":agent,"model":model});
+        if let Some(variant) = rt["variant"].as_str().filter(|v| orders::valid_key(v)) {
+            observed["variant"] = json!(variant);
+        }
+        if let Some(run) = rt["run"].as_str().filter(|s| orders::valid_key(s)) {
+            observed["run"] = json!(run);
+            for field in ["input", "output"] {
+                if let Some(count) = rt[field].as_u64() {
+                    observed[field] = json!(count);
+                }
+            }
+        }
+        row["runtime"] = observed;
+    }
+    if data["delivery"].is_object() {
+        for key in ["pending","rejected","retried","dropped"] {
+            if let Some(n) = data["delivery"][key].as_u64() {
+                row["delivery"][key] = json!(n);
+            }
+        }
+    }
+    if let Some(agent) = data["agent"].as_str().or(data["role"].as_str()).filter(|v| orders::valid_key(v)) {
+        row["agent"] = json!(agent);
+    }
+    if let Some(actor) = data["actorSession"].as_str().filter(|v|orders::valid_key(v)) {
+        row["actor_session"] = json!(actor);
+    }
+    if let Some(files) = data["patchFiles"].as_array() {
+        row["files"] = json!(files.iter().take(20).filter_map(Value::as_str).map(safe_line).collect::<Vec<_>>());
+    }
+    if let Some(files) = data["editPaths"].as_array() {
+        row["edits"] = json!(files.iter().take(20).filter_map(Value::as_str).map(safe_line).collect::<Vec<_>>());
+    }
+    if data["toolFailure"] == true || data["toolRecovered"] == true {
+        row["error"] = json!(data["toolFailure"] == true);
+        row["recovered"] = json!(data["toolRecovered"] == true);
+        row["attempt"] = json!(data["attempt"].as_str().filter(|v| orders::valid_key(v)));
+        row["tool"] = json!(evidence(&data["tool"]));
+    }
+    if let Some(count)=data["toolRepeat"].as_u64() {
+        row["repeat"]=json!(count);
+    }
+    row["cwd"] = json!(workspace::folder());
+    row
+}
+
+pub fn telemetry(session: &str, data: &Value) {
+    let row = observations(json!({"type":"telemetry","session":session}), data);
+    if row["delivery"].is_object() || row["runtime"].is_object() || row["error"]==true
+        || row["recovered"]==true || row["edits"].is_array() {
+        record(row);
     }
 }
 
@@ -452,12 +518,13 @@ pub fn signal(harness: &str, session: &str, thread: &str, status: &str, msg: &st
             .as_str()
             .or(tool["args"]["TargetFile"].as_str())
     });
-    record(
+    record(observations(
         json!({"type":"signal","harness":harness,"session":session,"thread":thread,"status":status,
         "message":safe_line(&redact(msg)),"parent":data["parent"],"file":file.map(safe_line),
+        "tool":evidence(&data["tool"]),"error":data["isError"]==true || msg=="A tool reported an error",
         "turn":msg=="New turn started" || data["hookEventName"]=="PreInvocation",
         "retry":voice::transient(msg) || data["isError"]==true,"notify":harness=="API" && status=="done"}),
-    );
+        data));
 }
 
 fn evidence(v: &Value) -> String {
@@ -550,10 +617,15 @@ pub fn check(data: &Value, thread: &str, order: Option<&str>) {
     row["type"] = json!("check");
     row["thread"] = json!(thread);
     row["order"] = json!(order);
+    row["session"] = json!(data["session"].as_str().filter(|s|orders::valid_key(s)));
+    row["cwd"] = json!(workspace::folder());
     for key in ["suite", "run"] {
         row[key] = json!(evidence(&c[key]));
     }
     row["command"] = json!(activity::command(&evidence(&c["command"])));
+    if let Some(target)=c["target"].as_str().filter(|v|orders::valid_key(v)) {
+        row["target"]=json!(target);
+    }
     record(row);
 }
 
@@ -674,7 +746,12 @@ pub fn respond(mut r: Request, state: &State) {
     let path = r.url().split('?').next().unwrap_or("").to_owned();
     if r.method() == &Method::Get {
         let value = match path.as_str() {
-            "/api/room/overview" => overview(),
+            "/api/room/overview" => {
+                let mut value = overview();
+                value["orders"] = json!(state.lock().unwrap().board.iter()
+                    .filter(|p| p.kind == "order").map(BoardPost::to_json).collect::<Vec<_>>());
+                value
+            },
             "/api/room/alert" => tray::take_alert(),
             "/api/room/git" => {
                 json!({"branch":git(&["branch","--show-current"]).unwrap_or_default(),

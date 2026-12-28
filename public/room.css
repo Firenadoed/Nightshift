@@ -62,6 +62,10 @@ dialog .bar h2,.chat-head b{font-family:Consolas,monospace;letter-spacing:.02em;
 #station .bar{position:sticky;top:0;z-index:1;padding:0 14px}
 #station .bar button{font-size:21px;min-width:32px;height:32px;color:#ffd598}
 #station-body{padding:18px;line-height:1.5;overflow-wrap:anywhere}
+#station[data-page=menu] #station-body>.station-row:first-child{justify-content:flex-start}
+.station-dashboard-link{min-height:44px}
+.station-dashboard-link[data-ns-section=briefing]{background:#2b4945;border-color:#69958b;color:#daf4e7}
+.station-dashboard-link:focus-visible,#room-recap:focus-visible{outline:2px solid #ffe4af;outline-offset:2px}
 #station-message:not(:empty){position:sticky;bottom:0;background:#44344c;color:#ffdf9b;padding:9px 18px}
 #station-body h3{font-size:15px;color:#ffe4af;margin:16px 0 6px}
 #station-body p{margin:5px 0 10px}
@@ -146,4 +150,19 @@ dialog .bar h2,.chat-head b{font-family:Consolas,monospace;letter-spacing:.02em;
 }
 @media(max-width:520px) and (max-height:380px){#viewport{bottom:0}#world{width:min(90cqw,139cqh);top:-2cqh}#room-menu b{display:none}#room-menu{font-size:10px}#practice{max-height:80vh}}
 @media(prefers-contrast:more){#station-body small,.station-grid button{color:white}.station-card{border-color:#eee}}
+.ns-hidden #room-sessions::before,.ns-hidden .seat.done::after{animation-play-state:paused}
+.ns-text:not(.practicing) :is(#viewport,.hud.right .nav,#hints){display:none}
+.ns-text:not(.practicing) .stage:has(#world){background:#191724}
+.practicing #ns-monitor{display:none}
+#ns-monitor{position:absolute;inset:64px 14px 58px;max-width:850px;margin-inline:auto;overflow:auto;overscroll-behavior:contain;padding:12px 18px;background:#221e30;border:1px solid #88604e;border-radius:6px;line-height:1.5;overflow-wrap:anywhere}
+#ns-monitor h1,#ns-monitor h2{margin:0 0 8px;color:#ffe4af;font-size:17px}
+#ns-monitor h2{margin-top:14px;font-size:15px}
+#ns-monitor p{margin:6px 0}
+#ns-monitor ul{margin:0;padding-inline-start:24px}
+#ns-monitor li+li{margin-top:4px}
+#ns-monitor p:empty,#ns-monitor ul:empty{display:none}
+.ns-health{color:#d8cbe5}
+@media(max-width:1120px){#ns-monitor{bottom:96px}}
+@media(max-width:760px){#ns-monitor{bottom:126px;padding:10px}}
+@media(max-width:520px) and (max-height:380px){#ns-monitor{inset:52px 6px 4px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

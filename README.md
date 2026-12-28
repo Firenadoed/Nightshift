@@ -1,4 +1,4 @@
-# Nightshift v1.2.1
+# Nightshift v1.2.2
 
 **A local pixel-art clubroom for tracking AI-agent work.** Nightshift turns Antigravity and OpenCode activity into desk signals, project threads, and test results. It runs on Windows and keeps project data in plain files.
 
@@ -12,7 +12,7 @@ See who’s working, which tests failed, and what needs your approval across two
 
 ## Install (Windows 10 / 11)
 
-1. Download an installer from [GitHub Releases](https://github.com/Firenadoed/Nightshift/releases). For **v1.2.1**, [build from source](#build-from-source) until a download is published.
+1. Download an installer from [GitHub Releases](https://github.com/Firenadoed/Nightshift/releases). For **v1.2.2**, [build from source](#build-from-source) until a download is published.
 2. Double-click the installer (no admin rights needed).
    > Verify the download's SHA-256 against the release manifest. Quit Nightshift from its tray menu before updating.
 3. Open **Nightshift** from your Start Menu or Desktop.
@@ -132,9 +132,18 @@ The connector recognizes individual Cargo, verbose pytest, Go and TAP result lin
 - On journal damage, Nightshift saves the original bytes alongside the file as `usage.json.corrupt-*` or `usage.jsonl.corrupt-*` before restoring readable records. Keep these backups private. If backup or replacement fails, check disk space and write permissions.
 - **Signals** configures tray alerts, snooze, quiet hours and optional phone delivery. Updates to the OpenCode connector require **Connections → Reinstall plugin**, then `/reload` in OpenCode.
 
+### Data, evidence and local settings
+
+- Use **All tools → Data** to export and restore a same-project JSON backup (up to 64 MiB). **Activity** covers the two journals. **History** also includes the board, memory, decisions, instructions and research notebook. Media, saved connector queues and browser preferences are separate. Pause active work first and keep downloaded backups private.
+- **Briefing** summarizes outcomes since the last acknowledgement (initially 24 hours). **Insights** shows a seven-day activity chart and stacked token bars by project, desk and model, with a timeline, milestones and optional rates per million tokens. **Data** shows the local sizes of the activity journals, board and notebook. **Low-resource mode** includes a text dashboard and FPS controls.
+- **Board → Orders by folder** groups recorded work by project root or working directory. Older global records without a path remain in Global club. Click a character for the last observed OpenCode model and timestamp. A check requires an exact match; missing evidence is never filled from the roster.
+- Board and QA evidence is shown only when a connected tool supplied it. Review or critique suggestions are heuristic prompts, not verified findings—check claims against the underlying evidence.
+- Prices and milestone settings are stored in your local browser profile. They are local preferences, not evidence of project progress or financial results.
+- Connections compares the installed OpenCode connector with the bundled copy. If it says **Update available**, click **Update plugin** and run `/reload` in OpenCode. A reload prompt can remain until the next connector receipt.
+
 ### Reporting results and responding to requests
 
-**Delivery and privacy.** Include an absolute `cwd` and stable `session` on connect, detach, board and status requests. Example project root: `C:\\work\\paper`; example session: `paper-run-2026-01`. Use `event_id` for retries or `stream` plus an increasing numeric `sequence` for ordered signals. The server retains the last 512 receipt keys per room. The plugin queues by session and retries up to three times; unsent items are held in memory. HTTP 403 means no consent, 409 a routing/assignment conflict, and 507 a persistence failure. Inspect the board before retrying a partial write. For a new direct API task after completion use `start:true`. A missing path without an established owner can be rejected. Prior-run work appears disconnected until fresh signals arrive.
+**Delivery and privacy.** Include an absolute `cwd` and stable `session` on connect, detach, board and status requests. Example project root: `C:\\work\\paper`; example session: `paper-run-2026-01`. Use `event_id` for retries or `stream` plus an increasing numeric `sequence` for ordered signals. The server retains the last 512 receipt keys per room. The plugin saves pending events in `connector-spool-v1` under the local Nightshift data directory and checks consent again before replay. It allows 64 pending per session, up to five retries and a 24-hour expiry. All tools shows the latest session delivery report. HTTP 403 means no consent, 409 a routing/assignment conflict, and 507 a persistence failure. Inspect the board before retrying a partial write. For a new direct API task after completion use `start:true`. A missing path without an established owner can be rejected. Prior-run work appears disconnected until fresh signals arrive.
 
 Data is plain text under `%LOCALAPPDATA%\Nightshift` or the project's `.nightshift` directory. Keep these folders out of source control. Command arguments are minimized; redaction is best effort and does not change previous history. Titles, messages, paths and recent images can still contain private data. Exit Nightshift before backing up or deleting local records. To clear activity, remove both journal files together. Optional phone signals send generic status text to `ntfy.sh` using the configured topic.
 

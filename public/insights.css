@@ -1,0 +1,70 @@
+dialog.ns-dialog{
+  width:min(800px,calc(100% - 24px));max-height:90dvh;padding:0;
+  background:#1c1b30;color:#f6f1ee;border:1px solid #7d7596;border-radius:12px;
+  box-shadow:0 22px 70px #0008;font:16px/1.55 system-ui,sans-serif;
+  overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain;scroll-padding-block-start:76px;
+}
+.ns-dialog::backdrop{background:#090919aa}
+.ns-dialog nav{
+  position:sticky;top:0;z-index:1;margin:0;padding:10px 18px;
+  background:#26233e;border-bottom:1px solid #504968;
+}
+.ns-dialog nav button:last-child{margin-inline-start:auto}
+.ns-panel{padding:18px clamp(12px,3vw,24px) 24px}
+.ns-dialog h2,.ns-dialog h3,.ns-dialog h4{color:#fff5e7;line-height:1.25}
+.ns-dialog h2{margin:0 0 10px;font-size:clamp(22px,4vw,28px)}
+.ns-dialog h3{margin:0 0 8px;font-size:18px}
+.ns-dialog h4{margin:12px 0 6px;font-size:16px}
+.ns-dialog p{margin:8px 0;max-inline-size:70ch}
+.ns-line{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.ns-line label,.ns-line span{flex:1 1 auto;min-width:0}
+.ns-dialog button,.ns-dialog input{
+  min-height:44px;max-width:100%;background:#34304e;color:inherit;
+  border:1px solid #837a9e;border-radius:7px;padding:6px 12px;font:inherit;
+}
+.ns-dialog button:enabled:hover,.ns-dialog button[aria-pressed=true],.ns-dialog [aria-current=page]{
+  color:#19182d;background:#acdccc;border-color:#acdccc;
+}
+.ns-dialog button:disabled{opacity:.65;cursor:not-allowed}
+.ns-dialog :focus-visible{outline:2px solid #ffd595;outline-offset:2px}
+.ns-dialog input[type=number]{width:100px}
+.ns-dialog input[type=checkbox]{min-height:auto;vertical-align:middle;margin-right:8px}
+.ns-dialog small,.ns-muted{color:#d5cfe3;font-size:14px}
+.ns-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:8px}
+.ns-card{min-width:0;background:#28263f;border:1px solid #564f70;padding:14px;border-radius:10px;margin:14px 0}
+.ns-card[data-state=failed],.ns-card[data-status=failed]{border-inline-start:4px solid #f2a1b0}
+.ns-card[data-state=blocked],.ns-card[data-status=blocked]{border-inline-start:4px solid #f1b580}
+.ns-grid .ns-card{margin:0;display:grid;gap:3px}
+.ns-grid strong{font-size:24px;color:#a6e3c3;line-height:1.2}
+.ns-dialog li{padding-block:6px;border-bottom:1px solid #454362}
+.ns-brief-settings form{align-items:flex-end}
+.ns-reminder-form label{display:grid;flex:0 1 auto;gap:4px;font-weight:600}
+.ns-reminder-feedback{color:#c9eadc}
+.ns-reminder-feedback[data-state=saving]{color:#d5cfe3}
+.ns-reminder-feedback[data-state=error]{color:#ffc1cc}
+.ns-token-row{display:grid;gap:4px;margin-block:12px}
+.ns-meter,.ns-column{display:flex;background:#1b1a2b;border-radius:4px;overflow:hidden}
+.ns-meter{height:11px}
+.ns-meter span,.ns-column span{flex:0 0 auto;background:var(--series)}
+.ns-input,.ns-completed{--series:#bba8f7}
+.ns-output,.ns-passed{--series:#84dcb9}
+.ns-failed{--series:#ef9fae}
+.ns-key{display:flex;flex-wrap:wrap;gap:4px 15px;margin-block:8px;color:#e5def1;font-size:.875em}
+.ns-key span::before{content:'';display:inline-block;width:.7em;height:.7em;margin-inline-end:6px;border-radius:2px;background:var(--series)}
+.ns-columns{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:clamp(3px,1.5vw,14px);list-style:none;padding:0}
+.ns-columns li{min-width:0;text-align:center}
+.ns-column{height:100px;flex-direction:column-reverse}
+.ns-day{display:block;font-size:clamp(.65rem,2.4vw,.85rem);line-height:1.2;margin-top:5px}
+.ns-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(max-width:500px){
+  dialog.ns-dialog{width:calc(100% - 16px);max-height:94dvh;scroll-padding-block-start:116px}
+  .ns-dialog nav{gap:6px;padding:8px}
+  .ns-dialog nav button{padding-inline:9px}
+  .ns-dialog nav button:last-child{margin-inline-start:0}
+  .ns-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr))}
+  .ns-reminder-form label{flex-basis:100%;justify-items:start}
+}
+@media(max-height:440px){
+  dialog.ns-dialog{scroll-padding-block-start:12px}
+  .ns-dialog nav{position:static}
+}
