@@ -61,6 +61,16 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         t.locator('#next').click()
         t.wait_for_function("document.getElementById('task').innerText==='Searching RRL papers'")
         t.locator('#agent-close').click()
+        # Completion briefly shows the check, then allows recess until work resumes.
+        status_url='http://127.0.0.1:5176/api/status'
+        assert t.request.post(status_url,data=dict(agent='rrl',status='done',message='Search complete')).ok
+        t.wait_for_function("seatNodes[1].node.matches('.done:not(.wandering)')")
+        t.wait_for_function("resting[1].isConnected && agent(1).status==='done'",timeout=10000)
+        t.locator('.quiet[data-member="1"]').click()
+        t.click('#scene')
+        t.wait_for_function("trips[0]?.id===1")
+        assert t.request.post(status_url,data=dict(agent='rrl',status='working',start=True,message='Searching RRL papers')).ok
+        t.wait_for_function("seatNodes[1].node.matches('.working:not(.wandering)') && !resting[1].isConnected && !trips.length")
         # Bulletin board opens visual Club Roster GUI (and Raw club.md tab)
         t.locator('#obj-club').click()
         t.wait_for_function("document.querySelectorAll('#club-cards .member-card').length===6")

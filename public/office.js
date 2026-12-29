@@ -321,7 +321,7 @@ function renderDetails(){
   ${work?`<p class="work-line">${esc(name(chosen))}: ${esc(work)}</p>`:''}
   <div class="bio"><b>${character(chosen)[0]}</b>${heights[chosen]?` · ${heights[chosen]} cm`:''}<br>${character(chosen)[1]}<p>${character(chosen)[2]}</p><button id="scene">▶ Play character scene</button></div>
   <div class="feed"><h2>${icon('camera')} Work snapshots</h2></div>`
-  $('scene').disabled=stillOffice()||!sample&&a.status!=='idle'
+  $('scene').disabled=stillOffice()||!sample&&!canRest(chosen)
   if(!sample)window.roomDesk?.(d.id)
   $('scene').textContent=`▶ ${sceneSets[chosen][scene][0]} · Play scene`
   $('scene').onclick=()=>{
@@ -1817,8 +1817,17 @@ const sceneSets=[...scenes,...midnightScenes]
 const queue=sceneSets.map((rows,i)=>i<6?refill(rows):[0,1,2])
 const cooldown=()=>45000+Math.random()*45000
 let trips=[],nextBreak=performance.now()+cooldown(),rotation=[],lastActor
+// Keep the completion signal in history while freeing the character for recess.
+const canRest=id=>['idle','done'].includes(agent(id).status)
+let completionTimer
+function completionDelay(id){
+  const a=agent(id)
+  if(a.status!=='done')return 0
+  const age=Date.now()-(a.events[0]?.time||0)
+  return age>=0?Math.max(0,4000-age):0
+}
 function nextIdle(){
-  const available=j=>agent(6*floor()+j).status==='idle'
+  const available=j=>canRest(6*floor()+j)&&!completionDelay(6*floor()+j)
   if(!rotation.some(available))rotation=refill(scenes,lastActor).filter(available)
   const index=rotation.findIndex(available)
   if(index<0)return
@@ -1827,12 +1836,16 @@ function nextIdle(){
 function syncRecess(){
   const trip=trips[0]
   if(trip&&(Math.floor(trip.id/6)!==floor()||trip.sample!==sample||
-      (!sample&&agent(trip.id).status!=='idle'))){
+      (!sample&&!canRest(trip.id)))){
     stopTrip(trip);trips=[]
   }
+  clearTimeout(completionTimer)
+  let wake=Infinity
   resting.forEach((node,j)=>{
     const id=6*floor()+j
-    if(stillOffice()||!breaks||agent(id).status!=='idle'){
+    const delay=completionDelay(id)
+    if(delay&&breaks&&!stillOffice())wake=Math.min(wake,delay)
+    if(stillOffice()||!breaks||!canRest(id)||delay){
       node.remove()
       return
     }
@@ -1844,6 +1857,7 @@ function syncRecess(){
     node.classList.toggle('selected',chosen===id)
     if(!node.isConnected)$('world').append(node)
   })
+  if(Number.isFinite(wake))completionTimer=setTimeout(draw,wake)
 }
 function stopTrip(t){
   nextBreak=performance.now()+cooldown()
@@ -1862,7 +1876,7 @@ function startTrip(now,requested){
     const j=requested??nextIdle()
     if(j===undefined)return
     const id=floor()*6+j,far=j<3
-    if(agent(id).status!=='idle'&&!(sample&&requested!==undefined))return
+    if(!canRest(id)&&!(sample&&requested!==undefined))return
     const walk=loadSheet(floor()?'midnight-walk.png':'recess.png')
     if(!walk.complete||!walk.naturalWidth)return
     const sheet=loadSheet(floor()?'midnight-antics.png':`antics${j}.png`)
@@ -1895,7 +1909,7 @@ function animate(now){
   trips=trips.filter(t=>{
     const {id,j,node,start,end,far,row,duration,partner,reply}=t
     const elapsed=now-t.at,hold=5400
-    if((!sample&&agent(id).status!=='idle')||Math.floor(id/6)!==floor()||sample!==t.sample||elapsed>=2*duration+hold){
+    if((!sample&&!canRest(id))||Math.floor(id/6)!==floor()||sample!==t.sample||elapsed>=2*duration+hold){
       stopTrip(t);return false
     }
     const home=elapsed>duration+hold,play=elapsed>=duration&&!home
@@ -1908,7 +1922,7 @@ function animate(now){
     const flip=play?(parseFloat(listener.style.left)*5.2>px?1:-1):((end[0]<start[0])!==home?-1:1)
     const answering=play&&elapsed-duration>2600
     node.classList.toggle('play',play&&!answering);node.classList.toggle('selected',chosen===id)
-    if(answering&&agent(6*floor()+partner).status==='idle'){
+    if(answering&&canRest(6*floor()+partner)){
       if(reply.parentNode!==listener)listener.append(reply)
     }else reply.remove()
     node.style.left=`${px/5.2}%`;node.style.top=`${py/3.26}%`
@@ -1955,7 +1969,7 @@ function scheduleMotion(){
     // Don't wake on every RAF tick for a low cap; align the actual paint to RAF.
     if(wait>0)motionTimer=setTimeout(()=>{motionFrame=requestAnimationFrame(frame)},wait)
     else motionFrame=requestAnimationFrame(frame)
-  }else if(breaks&&seatNodes.some((_,j)=>agent(6*floor()+j).status==='idle')){
+  }else if(breaks&&resting.some(node=>node.isConnected)){
     motionTimer=setTimeout(()=>{
       const now=performance.now()
       nextBreak=now+cooldown()
